@@ -43,6 +43,15 @@ public static class StepFormatter
         }
     }
 
+    /// <summary>What limits an image search: its area and its time limit; null when it has neither.</summary>
+    public static string? ImageDetail(Step step)
+    {
+        var area = step.SearchArea;
+        var where = area.IsEmpty ? null : Strings.Format("DescImageArea", area.Width, area.Height);
+        var until = step.TimeoutMs > 0 ? Strings.Format("DescImageTimeout", Strings.Duration(step.TimeoutMs)) : null;
+        return where != null && until != null ? where + " · " + until : where ?? until;
+    }
+
     /// <summary>Time the step takes in milliseconds, for the timing bar; 0 for instant steps.</summary>
     public static long Millis(Step step)
     {

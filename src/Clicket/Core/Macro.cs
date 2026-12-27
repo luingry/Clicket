@@ -209,6 +209,26 @@ public sealed class Step
     [DataMember(Name = "interval", Order = 31, EmitDefaultValue = false)] private int IntervalValue { get; set; }
     [DataMember(Name = "timeout", Order = 32, EmitDefaultValue = false)] private int TimeoutValue { get; set; }
 
+    // The part of the screen the search is limited to; no size means the whole screen.
+    [DataMember(Name = "areaX", Order = 33, EmitDefaultValue = false)] private int AreaX { get; set; }
+    [DataMember(Name = "areaY", Order = 34, EmitDefaultValue = false)] private int AreaY { get; set; }
+    [DataMember(Name = "areaWidth", Order = 35, EmitDefaultValue = false)] private int AreaWidth { get; set; }
+    [DataMember(Name = "areaHeight", Order = 36, EmitDefaultValue = false)] private int AreaHeight { get; set; }
+
+    /// <summary>Where an image search looks, in screen pixels; empty (the default) looks on every monitor.</summary>
+    public ScreenArea SearchArea
+    {
+        get => AreaWidth <= 0 || AreaHeight <= 0 ? default : new ScreenArea(AreaX, AreaY, AreaWidth, AreaHeight);
+        set
+        {
+            var area = value.IsEmpty ? default : value;
+            AreaX = area.Left;
+            AreaY = area.Top;
+            AreaWidth = area.Width;
+            AreaHeight = area.Height;
+        }
+    }
+
     public const int DefaultThreshold = 90, DefaultIntervalMs = 250, MinIntervalMs = 10;
 
     /// <summary>How alike the screen must be to the picture, 1–100 % (unset reads as 90 %).</summary>

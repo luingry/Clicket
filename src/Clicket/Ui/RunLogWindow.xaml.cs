@@ -295,6 +295,8 @@ public sealed class LogRow
             default:
                 row.Text = e.Text == "Unmatched" ? Strings.Get("LogUnmatched")
                     : e.Text == "NoPicture" ? Strings.Get("LogNoPicture")
+                    : e.Text == "AreaOffScreen" ? Strings.Get("ImageAreaOffScreen")
+                    : e.Text == "AreaTooSmall" ? Strings.Get("ImageAreaTooSmall")
                     : Strings.Format("LogWarning", e.Text ?? "");
                 row.Paint("Glyph.Warning", "Brush.Warning", "Brush.Warning.Soft");
                 row.IsWarning = true;

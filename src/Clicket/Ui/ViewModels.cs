@@ -96,7 +96,7 @@ public sealed class StepItem : Observable
                 var info = PathCodec.Measure(Step.PathData);
                 return Strings.Format("DescPathDetail", info.Count);
             }
-            if (Step.Kind == StepKind.ImageStart && Step.TimeoutMs > 0) return Strings.Format("DescImageTimeout", Strings.Duration(Step.TimeoutMs));
+            if (Step.Kind == StepKind.ImageStart) return StepFormatter.ImageDetail(Step);
             if (Step.Kind == StepKind.Script)
             {
                 var count = ScriptParams.Parse(Step.Script).Count;

@@ -135,6 +135,7 @@ public partial class StepEditor : UserControl
                     IntervalBox.Text = step.IntervalMs.ToString(CultureInfo.InvariantCulture);
                     TimeoutBox.Text = step.TimeoutMs.ToString(CultureInfo.InvariantCulture);
                     ShowPicture(step);
+                    ShowArea(step);
                     if (!ReferenceEquals(_testedStep, step))
                     {
                         _testedStep = null;
@@ -444,11 +445,40 @@ public partial class StepEditor : UserControl
 
     private void OnImageCapture(object sender, RoutedEventArgs e)
     {
-        RegionPicker.Pick(Window.GetWindow(this), picture =>
+        RegionPicker.Pick(Window.GetWindow(this), "RegionHint", default, (picture, _) =>
         {
             if (_item?.Step.Kind == StepKind.ImageStart) SetPicture(picture);
         });
     }
+
+    /// <summary>Says where the search looks, and warns when the picture cannot fit there.</summary>
+    private void ShowArea(Step step)
+    {
+        var area = step.SearchArea;
+        AreaText.Text = area.IsEmpty ? Strings.Get("ImageAreaAll") : Strings.Format("ImageAreaSize", area.Width, area.Height, area.Left, area.Top);
+        AreaPickButton.Content = Strings.Get(area.IsEmpty ? "ImageAreaPick" : "ImageAreaChange");
+        Grid.SetColumnSpan(AreaPickButton, area.IsEmpty ? 3 : 1);
+        Show(AreaClearButton, !area.IsEmpty);
+        Show(AreaProblem, !area.IsEmpty && _previewSource != null && (_previewSource.PixelWidth > area.Width || _previewSource.PixelHeight > area.Height));
+    }
+
+    private void SetArea(ScreenArea area)
+    {
+        Apply(s => s.SearchArea = area);
+        Show(ImageTestResult, false);
+        Load(_item);
+    }
+
+    private void OnAreaPick(object sender, RoutedEventArgs e)
+    {
+        if (_item?.Step.Kind != StepKind.ImageStart) return;
+        RegionPicker.Pick(Window.GetWindow(this), "AreaHint", _item.Step.SearchArea, (_, area) =>
+        {
+            if (_item?.Step.Kind == StepKind.ImageStart) SetArea(area);
+        });
+    }
+
+    private void OnAreaClear(object sender, RoutedEventArgs e) => SetArea(default);
 
     private void OnImageOpen(object sender, RoutedEventArgs e)
     {
@@ -510,12 +540,14 @@ public partial class StepEditor : UserControl
         ImageTestResult.Text = Strings.Get("ImageTesting");
         Show(ImageTestResult, true);
         var threshold = step.Threshold / 100.0;
+        var area = step.SearchArea;
         ScreenGrab.WithoutOwner(Window.GetWindow(this), () =>
         {
             // Runs on a worker thread while Clicket's window is hidden.
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             using var capture = new ScreenCapture();
-            var screen = capture.Grab();
+            var screen = capture.Grab(area);
+            if (screen == null) return Strings.Get("ImageAreaOffScreen");
             var match = new ImageMatcher(picture).Find(screen, threshold);
             var ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000 / System.Diagnostics.Stopwatch.Frequency;
             var x = capture.Left + match.X + picture.Width / 2;

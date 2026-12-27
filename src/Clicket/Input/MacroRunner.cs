@@ -28,7 +28,8 @@ internal sealed class MacroRunner
     private readonly Dictionary<Step, List<PathPoint>> _paths = new Dictionary<Step, List<PathPoint>>();
     private readonly Dictionary<Step, ImageMatcher?> _matchers = new Dictionary<Step, ImageMatcher?>();
     private readonly RunLog _log;
-    private ScreenCapture? _capture;
+    // One capture per searched area, so steps that look in different places do not rebuild each other's buffers.
+    private readonly Dictionary<ScreenArea, ScreenCapture> _captures = new Dictionary<ScreenArea, ScreenCapture>();
     private int _currentIndex = -1;
     private Step? _currentStep;
     private Thread? _thread;
@@ -100,7 +101,7 @@ internal sealed class MacroRunner
         {
             try { _sender.ReleaseAll(); }
             catch (Exception e) { Log.Error("Release after run failed.", e); }
-            _capture?.Dispose();
+            foreach (var capture in _captures.Values) capture.Dispose();
             LogRun(started, passes, stats);
             _log.Add(RunEventKind.Finished, value: (int)Math.Min(int.MaxValue, passes));
             Finished?.Invoke(this);
@@ -240,7 +241,7 @@ internal sealed class MacroRunner
     }
 
     /// <summary>
-    /// Looks for the step's picture on every monitor, again after each interval, until it shows up, the time limit passes or
+    /// Looks for the step's picture on every monitor, or only in the step's area, again after each interval, until it shows up, the time limit passes or
     /// the run is cancelled (false). On a match it clicks the picture's centre when asked; <paramref name="found"/> tells the
     /// caller whether to run the block's steps.
     /// </summary>
@@ -262,6 +263,9 @@ internal sealed class MacroRunner
         var threshold = step.Threshold / 100.0;
         var started = Stopwatch.GetTimestamp();
         var captureFailed = false;
+        string? areaProblem = null;
+        var area = step.SearchArea;
+        if (!_captures.TryGetValue(area, out var capture)) _captures[area] = capture = new ScreenCapture();
         while (true)
         {
             if (_cancel.WaitOne(0)) return false;
@@ -270,12 +274,16 @@ internal sealed class MacroRunner
             int left = 0, top = 0;
             try
             {
-                _capture ??= new ScreenCapture();
-                var screen = _capture.Grab();
-                left = _capture.Left;
-                top = _capture.Top;
-                match = matcher.Find(screen, threshold);
+                var screen = capture.Grab(area);
+                left = capture.Left;
+                top = capture.Top;
+                match = screen == null ? new ImageMatch(false, 0, 0, 0) : matcher.Find(screen, threshold);
                 captureFailed = false;
+
+                // An area that can never match is a miss like any other (the monitor may come back), reported once per streak.
+                var problem = screen == null ? "AreaOffScreen" : screen.Width < matcher.Width || screen.Height < matcher.Height ? "AreaTooSmall" : null;
+                if (problem != null && problem != areaProblem) _log.Add(RunEventKind.Warning, index, step, problem);
+                areaProblem = problem;
             }
             catch (Exception e) when (e is Win32Exception || e is InvalidOperationException)
             {

@@ -7,9 +7,9 @@ using Clicket.Native;
 namespace Clicket.Input;
 
 /// <summary>
-/// Copies the whole virtual screen (every monitor, physical pixels) into memory with one BitBlt. The bitmap and buffer are
-/// kept between grabs and rebuilt only when the desktop size changes, so a search every few hundred milliseconds allocates
-/// nothing. Call from a thread that uses physical pixels (<see cref="NativeMethods.UsePhysicalPixels"/>).
+/// Copies the whole virtual screen (every monitor, physical pixels), or one area of it, into memory with one BitBlt. The
+/// bitmap and buffer are kept between grabs and rebuilt only when the size changes, so a search every few hundred
+/// milliseconds allocates nothing. Call from a thread that uses physical pixels (<see cref="NativeMethods.UsePhysicalPixels"/>).
 /// </summary>
 internal sealed class ScreenCapture : IDisposable
 {
@@ -23,14 +23,26 @@ internal sealed class ScreenCapture : IDisposable
 
     public int Top { get; private set; }
 
-    /// <summary>The current screen; the returned picture is reused by the next grab.</summary>
-    public PixelImage Grab()
+    /// <summary>
+    /// The current screen, or only <paramref name="area"/> of it; the returned picture is reused by the next grab. Null when
+    /// the area is outside every monitor (one was unplugged or the resolution changed).
+    /// </summary>
+    public PixelImage? Grab(ScreenArea area = default)
     {
         var x = NativeMethods.GetSystemMetrics(NativeMethods.SmXVirtualScreen);
         var y = NativeMethods.GetSystemMetrics(NativeMethods.SmYVirtualScreen);
         var w = NativeMethods.GetSystemMetrics(NativeMethods.SmCxVirtualScreen);
         var h = NativeMethods.GetSystemMetrics(NativeMethods.SmCyVirtualScreen);
         if (w <= 0 || h <= 0) throw new InvalidOperationException("No screen to capture.");
+        if (!area.IsEmpty)
+        {
+            var visible = area.Intersect(new ScreenArea(x, y, w, h));
+            if (visible.IsEmpty) return null;
+            x = visible.Left;
+            y = visible.Top;
+            w = visible.Width;
+            h = visible.Height;
+        }
         if (w != _width || h != _height || _bitmap == IntPtr.Zero) Allocate(w, h);
         Left = x;
         Top = y;

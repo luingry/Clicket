@@ -55,8 +55,8 @@ internal static class ScreenGrab
 }
 
 /// <summary>
-/// Freezes the screen and lets the user drag around the part to search for. The selection is cut from the frozen copy in
-/// physical pixels, exactly as the image step will see the screen. Esc, a right click or switching away cancels.
+/// Freezes the screen and lets the user drag around a part of it: the picture to search for, or the area to search in. The
+/// selection is in physical pixels, exactly as the image step will see the screen. Esc, a right click or switching away cancels.
 /// </summary>
 internal sealed class RegionPicker : Window
 {
@@ -65,7 +65,9 @@ internal sealed class RegionPicker : Window
     private readonly PixelImage _screen;
     private readonly int _left, _top;
     private readonly Window? _owner;
-    private readonly Action<PixelImage> _done;
+    private readonly ScreenArea _current;
+    private readonly Action<PixelImage, ScreenArea> _done;
+    private readonly Grid _root;
     private readonly Path _veil;
     private readonly Rectangle _outline;
     private readonly Border _hint;
@@ -75,12 +77,13 @@ internal sealed class RegionPicker : Window
     private NativeMethods.Point _startScreen;
     private bool _dragging, _finished;
 
-    private RegionPicker(Window? owner, PixelImage screen, int left, int top, Action<PixelImage> done)
+    internal RegionPicker(Window? owner, PixelImage screen, int left, int top, string hintKey, ScreenArea current, Action<PixelImage, ScreenArea> done)
     {
         _owner = owner;
         _screen = screen;
         _left = left;
         _top = top;
+        _current = current.Intersect(new ScreenArea(left, top, screen.Width, screen.Height));
         _done = done;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -104,19 +107,23 @@ internal sealed class RegionPicker : Window
         _hint.SetResourceReference(Border.BackgroundProperty, "Brush.Surface4");
         _hint.SetResourceReference(Border.CornerRadiusProperty, "Radius.Md");
         _hint.SetResourceReference(EffectProperty, "Elevation.Popup");
-        var hintText = new TextBlock { Text = Strings.Get("RegionHint") };
+        var hintText = new TextBlock { Text = Strings.Get(hintKey) };
         hintText.SetResourceReference(StyleProperty, "Text.Body");
         _hint.Child = hintText;
 
         var canvas = new Canvas();
         canvas.Children.Add(_outline);
-        var root = new Grid();
+        var root = _root = new Grid();
         root.Children.Add(frozen);
         root.Children.Add(_veil);
         root.Children.Add(canvas);
         root.Children.Add(_hint);
         Content = root;
-        root.SizeChanged += (s, e) => _whole.Rect = new Rect(e.NewSize);
+        root.SizeChanged += (s, e) =>
+        {
+            _whole.Rect = new Rect(e.NewSize);
+            if (!_dragging) ClearSelection();
+        };
 
         SourceInitialized += (s, e) =>
         {
@@ -150,7 +157,7 @@ internal sealed class RegionPicker : Window
                 ClearSelection();
                 return;
             }
-            Finish(_screen.Crop(x0, y0, w, h));
+            Finish(new ScreenArea(x0 + _left, y0 + _top, w, h));
         };
         MouseRightButtonDown += (s, e) => Finish(null);
         KeyDown += (s, e) =>
@@ -160,13 +167,16 @@ internal sealed class RegionPicker : Window
         Deactivated += (s, e) => Finish(null);
     }
 
-    /// <summary>Hides <paramref name="owner"/>, freezes the screen, and reports the dragged region (nothing when cancelled).</summary>
-    public static void Pick(Window? owner, Action<PixelImage> done)
+    /// <summary>
+    /// Hides <paramref name="owner"/>, freezes the screen, and reports the dragged region: its picture and its place on the
+    /// screen (nothing when cancelled). <paramref name="current"/> is shown as already selected until a new drag starts.
+    /// </summary>
+    public static void Pick(Window? owner, string hintKey, ScreenArea current, Action<PixelImage, ScreenArea> done)
     {
         ScreenGrab.WithoutOwner(owner, () =>
         {
             using var capture = new ScreenCapture();
-            var screen = capture.Grab();
+            var screen = capture.Grab()!; // never null without an area
             return new Tuple<PixelImage, int, int>(screen, capture.Left, capture.Top);
         }, grabbed =>
         {
@@ -175,15 +185,16 @@ internal sealed class RegionPicker : Window
                 Restore(owner);
                 return;
             }
-            var picker = new RegionPicker(owner, grabbed.Item1, grabbed.Item2, grabbed.Item3, done);
+            var picker = new RegionPicker(owner, grabbed.Item1, grabbed.Item2, grabbed.Item3, hintKey, current, done);
             picker.Show();
             picker.Activate();
         }, restore: false);
     }
 
-    private void Track(Point now)
+    private void Track(Point now) => Mark(new Rect(_startLocal, now));
+
+    private void Mark(Rect rect)
     {
-        var rect = new Rect(_startLocal, now);
         _hole.Rect = rect;
         _outline.Width = Math.Max(1, rect.Width);
         _outline.Height = Math.Max(1, rect.Height);
@@ -192,20 +203,32 @@ internal sealed class RegionPicker : Window
         _outline.Visibility = Visibility.Visible;
     }
 
+    /// <summary>Back to how the picker opened: the current area marked, or nothing.</summary>
     private void ClearSelection()
     {
-        _hole.Rect = Rect.Empty;
-        _outline.Visibility = Visibility.Collapsed;
+        if (_current.IsEmpty)
+        {
+            _hole.Rect = Rect.Empty;
+            _outline.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            var scaleX = _root.ActualWidth / _screen.Width;
+            var scaleY = _root.ActualHeight / _screen.Height;
+            Mark(new Rect((_current.Left - _left) * scaleX, (_current.Top - _top) * scaleY, _current.Width * scaleX, _current.Height * scaleY));
+        }
         _hint.Visibility = Visibility.Visible;
     }
 
-    private void Finish(PixelImage? region)
+    private void Finish(ScreenArea? region)
     {
         if (_finished) return;
         _finished = true;
         Close();
         Restore(_owner);
-        if (region != null) _done(region);
+        if (region == null) return;
+        var picture = _screen.Crop(region.Value.Left - _left, region.Value.Top - _top, region.Value.Width, region.Value.Height);
+        if (picture != null) _done(picture, region.Value);
     }
 
     private static void Restore(Window? owner)

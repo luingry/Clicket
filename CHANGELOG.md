@@ -2,6 +2,13 @@
 
 All notable changes to Clicket are recorded here, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format, with [semantic versioning](https://semver.org/).
 
+## [1.2.0]
+
+### Added
+
+- Image block: **Select area** limits the search to a part of the screen you drag around, so a look-alike elsewhere is ignored and each search is faster. The step shows the area it uses, **Test now** searches only there, and **Whole screen** goes back to every monitor. Existing macros keep looking on the whole screen.
+- The editor warns when the picture is larger than the selected area, and the run log reports an area that is outside the current screens.
+
 ## [1.1.4]
 
 ### Fixed

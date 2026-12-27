@@ -109,7 +109,7 @@
                 <TextBlock Style="{StaticResource Text.Paragraph}" Text="{ui:Loc LoopEndInfo}" Margin="{StaticResource Space.Gap.TopLg}" />
             </StackPanel>
 
-            <!-- Image: the picture, how alike it must be, whether to click it, and how the search repeats -->
+            <!-- Image: the picture, where to look, how alike it must be, whether to click it, and how the search repeats -->
             <StackPanel x:Name="ImagePanel">
                 <TextBlock Style="{StaticResource Label}" Text="{ui:Loc ImagePicture}" />
                 <Border Background="{StaticResource Brush.Surface2}" CornerRadius="{StaticResource Radius.Md}" Padding="10" MinHeight="{StaticResource Size.Tile}">
@@ -134,6 +134,20 @@
                     <Button Grid.Column="2" Style="{StaticResource Button.Secondary}" HorizontalAlignment="Stretch" ui:UiProps.Icon="{StaticResource Glyph.Folder}" Content="{ui:Loc ImageOpen}" Click="OnImageOpen" />
                 </Grid>
                 <TextBlock x:Name="ImageProblem" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Warning}" Margin="{StaticResource Space.Gap.TopSm}" TextWrapping="Wrap" Visibility="Collapsed" />
+
+                <TextBlock Style="{StaticResource Label}" Text="{ui:Loc ImageArea}" />
+                <TextBlock x:Name="AreaText" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" TextTrimming="None" />
+                <Grid Margin="{StaticResource Space.Gap.TopSm}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="AreaPickButton" Style="{StaticResource Button.Secondary}" HorizontalAlignment="Stretch" ui:UiProps.Icon="{StaticResource Glyph.Area}" Click="OnAreaPick" />
+                    <Button x:Name="AreaClearButton" Grid.Column="2" Style="{StaticResource Button.Secondary}" HorizontalAlignment="Stretch" ui:UiProps.Icon="{StaticResource Glyph.WholeScreen}" Content="{ui:Loc ImageAreaClear}"
+                            Click="OnAreaClear" />
+                </Grid>
+                <TextBlock x:Name="AreaProblem" Style="{StaticResource Text.Caption}" Foreground="{StaticResource Brush.Warning}" Text="{ui:Loc ImageAreaTooSmall}" Margin="{StaticResource Space.Gap.TopSm}" TextWrapping="Wrap" TextTrimming="None" />
 
                 <TextBlock Style="{StaticResource Label}" Text="{ui:Loc ImageThreshold}" />
                 <TextBox x:Name="ThresholdBox" TextChanged="OnThresholdChanged" LostKeyboardFocus="OnImageFieldBlur" />

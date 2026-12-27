@@ -1,6 +1,6 @@
 {
   "id": "clicket",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "entryAssembly": "Clicket.Module.dll",
   "entryType": "Clicket.Module.ClicketModule",
   "sdkVersion": 1,
@@ -8,6 +8,12 @@
   "loadMode": "memory",
   "window": true,
   "releaseNotes": [
+    {
+      "version": "1.2.0",
+      "notes": [
+        "Image block: select an area of the screen to limit the search to it, ignoring look-alikes elsewhere and searching faster."
+      ]
+    },
     {
       "version": "1.1.4",
       "notes": [

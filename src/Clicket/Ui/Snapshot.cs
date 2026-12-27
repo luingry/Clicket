@@ -30,6 +30,11 @@ internal static class Snapshot
         }));
         Capture(directory, "main-script" + suffix + ".png", MainOf(window => window.SelectForSnapshot(3, 0), 1000));
         Capture(directory, "main-image" + suffix + ".png", MainOf(window => window.SelectForSnapshot(6, 1), 1000));
+        app.Library[6].Steps[1].SearchArea = default;
+        Capture(directory, "main-image-whole" + suffix + ".png", MainOf(window => window.SelectForSnapshot(6, 1), 1000));
+        app.Library[6].Steps[1].SearchArea = new ScreenArea(1700, 940, 90, 60);
+        Capture(directory, "main-image-small" + suffix + ".png", MainOf(window => window.SelectForSnapshot(6, 1), 1000));
+        Capture(directory, "area-picker" + suffix + ".png", SamplePicker());
         Capture(directory, "run-log" + suffix + ".png", SampleLog(app.Library[6]));
         Capture(directory, "main-settings" + suffix + ".png", MainOf(window =>
         {
@@ -141,7 +146,7 @@ internal static class Snapshot
         accept.Steps.AddRange(new[]
         {
             new Step { Kind = StepKind.LoopStart, Count = 0, LoopPauseMs = 500 },
-            new Step { Kind = StepKind.ImageStart, ImageData = SampleButton(), ClickImage = true, Threshold = 92, IntervalMs = 300 },
+            new Step { Kind = StepKind.ImageStart, ImageData = SampleButton(), ClickImage = true, Threshold = 92, IntervalMs = 300, SearchArea = new ScreenArea(1480, 820, 440, 260) },
             Step.DelayStep(400),
             Step.KeyStep(Vk.Return, 0, false, KeyAction.Press),
             new Step { Kind = StepKind.ImageEnd },
@@ -162,6 +167,20 @@ internal static class Snapshot
             dc.DrawText(text, new Point((112 - text.Width) / 2, (36 - text.Height) / 2));
         });
         return Input.ImageCodec.Encode(Input.ImageCodec.FromSource(bitmap));
+    }
+
+    /// <summary>The area picker as it opens on a step that already has an area, over a drawn screen instead of the real one.</summary>
+    private static Window SamplePicker()
+    {
+        var button = Input.ImageCodec.ToSource(Input.ImageCodec.Decode(SampleButton())!);
+        var screen = Artwork.Render(1280, 720, dc =>
+        {
+            dc.DrawRectangle(Artwork.Token<Brush>("Brush.Cat.Open"), null, new Rect(0, 0, 1280, 720));
+            dc.DrawRectangle(Artwork.Token<Brush>("Brush.Text.Primary"), null, new Rect(160, 110, 960, 520));
+            dc.DrawImage(button, new Rect(200, 160, 112, 36));
+            dc.DrawImage(button, new Rect(880, 520, 112, 36));
+        });
+        return new RegionPicker(null, Input.ImageCodec.FromSource(screen), -10000, -10000, "AreaHint", new ScreenArea(-10000 + 780, -10000 + 440, 310, 170), (picture, area) => { });
     }
 
     /// <summary>A minute of that macro's execution, as the log window shows it while it runs.</summary>

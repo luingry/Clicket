@@ -71,13 +71,13 @@ Step types:
 | Text | Types any text, in any language, emoji included |
 | Delay | Waits a set time, or a random time within a range |
 | Loop | Repeats the steps inside it a number of times, or until stopped, with a pause between rounds (1 ms at minimum) |
-| Image | Looks for a picture on every monitor, again after each check interval, until it shows up (or gives up after a time limit). When the match is above the threshold it clicks the picture (optional) and runs the steps inside the block. Capture the picture with **From screen** or **Paste** (whatever Ctrl + C copied), tune the threshold with **Test now** |
+| Image | Looks for a picture on every monitor, or only in the area you select, again after each check interval, until it shows up (or gives up after a time limit). When the match is above the threshold it clicks the picture (optional) and runs the steps inside the block. Capture the picture with **From screen** or **Paste** (whatever Ctrl + C copied), limit the search to a part of the screen with **Select area**, tune the threshold with **Test now** |
 | Command | Runs a command line in Command Prompt or PowerShell, optionally hidden and waiting for it |
 | Open | Opens a file, folder, program or web address |
 | Script | Runs your own PowerShell script; whatever its `param()` block declares becomes fields in the editor (text, numbers, on/off, lists), so you adjust it without touching the code |
 
 <p align="center">
-  <img src="docs/images/image-step.png" width="820" alt="An image step: a captured button picture, the match threshold, the Click on the image checkbox, the check interval and the time limit, inside a loop that repeats until stopped">
+  <img src="docs/images/image-step.png" width="820" alt="An image step: a captured button picture, the area of the screen to look in, the match threshold, the Click on the image checkbox, the check interval and the time limit, inside a loop that repeats until stopped">
 </p>
 
 <p align="center">

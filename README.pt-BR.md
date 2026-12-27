@@ -53,7 +53,7 @@ O instalador ainda não tem assinatura digital, então o Windows pode mostrar um
 | Testar | Clique em **Executar**: começa após 3 segundos, para dar tempo de ir para a janela de destino |
 | Repetir uma parte | Selecione os passos e clique no botão de loop acima da lista |
 | Ver o que uma macro fez | Clique no botão de relógio ao lado de **Executar**: uma janelinha mostra os últimos 60 segundos de execução, passo a passo, ao vivo |
-| Esperar uma imagem | Insira **Imagem**, capture com **Capturar da tela** ou **Colar** (o que estiver no Ctrl + C), ajuste o threshold com **Testar agora** e coloque dentro do bloco o que deve rodar quando ela aparecer |
+| Esperar uma imagem | Insira **Imagem**, capture com **Capturar da tela** ou **Colar** (o que estiver no Ctrl + C), limite a busca a uma parte da tela com **Selecionar área** se quiser, ajuste o threshold com **Testar agora** e coloque dentro do bloco o que deve rodar quando ela aparecer |
 | Parar tudo | **Ctrl + Alt + End**, de qualquer lugar |
 | Mover ou editar passos | **Alt + ↑ / ↓** move, **Ctrl + D** duplica, **Del** exclui, **Ctrl + Z** desfaz, **Ctrl + C / V** copia passos entre macros |
 | Compartilhar uma macro | **⋯ → Exportar** salva um arquivo `.clicket`; **Importar**, à esquerda, lê um |

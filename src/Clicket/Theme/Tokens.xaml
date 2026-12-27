@@ -201,6 +201,8 @@
     <sys:String x:Key="Glyph.Maximize">&#xE922;</sys:String>
     <sys:String x:Key="Glyph.Restore">&#xE923;</sys:String>
     <sys:String x:Key="Glyph.Target">&#xE81D;</sys:String>
+    <sys:String x:Key="Glyph.Area">&#xE7A8;</sys:String>
+    <sys:String x:Key="Glyph.WholeScreen">&#xE740;</sys:String>
     <sys:String x:Key="Glyph.Folder">&#xE838;</sys:String>
     <sys:String x:Key="Glyph.Import">&#xE8B5;</sys:String>
     <sys:String x:Key="Glyph.Export">&#xEDE1;</sys:String>

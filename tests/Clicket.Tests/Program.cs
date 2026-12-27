@@ -42,6 +42,7 @@ internal static class Program
             ScriptParametersBecomeFields();
             ProgramPairsImageBlocks();
             ImageStepDefaults();
+            SearchAreaLimitsTheStep();
             MatcherFindsThePicture();
             MatcherRejectsWhatIsNotThere();
             MatcherHandlesFlatAndThinPictures();
@@ -478,6 +479,38 @@ internal static class Program
         Check(StepFormatter.Title(new Step { Kind = StepKind.ImageStart, ImageData = "x" }) == "When the image appears (90 %)", "image title");
         Check(StepFormatter.Title(new Step { Kind = StepKind.ImageStart, ImageData = "x", ClickImage = true, Threshold = 85 }) == "Find and click the image (85 %)", "image click title");
         Check(StepFormatter.Timing(new Step { Kind = StepKind.ImageStart, IntervalMs = 500 }) == "every 500 ms", "image timing is the interval");
+    }
+
+    private static void SearchAreaLimitsTheStep()
+    {
+        var step = new Step { Kind = StepKind.ImageStart, ImageData = "x" };
+        Check(step.SearchArea.IsEmpty && StepFormatter.ImageDetail(step) == null, "an image step looks on the whole screen by default");
+        Check(MacroStore.ExportMacro(new Macro { Steps = { step } }).IndexOf("area", StringComparison.Ordinal) < 0, "no area leaves the file as before");
+
+        var area = new ScreenArea(-1200, 40, 640, 360);
+        step.SearchArea = area;
+        var copy = step.Clone();
+        step.SearchArea = default;
+        Check(step.SearchArea.IsEmpty && copy.SearchArea.Equals(area), "clearing the area does not touch an undo copy");
+        var read = MacroStore.ImportMacro(MacroStore.ExportMacro(new Macro { Name = "Area", Steps = { copy } }));
+        Check(read != null && read.Steps[0].SearchArea.Equals(area), "the area survives a round trip, on a monitor to the left too");
+        Check(StepFormatter.ImageDetail(copy) == "area 640 × 360", "the list shows the area");
+        copy.TimeoutMs = 5000;
+        Check(StepFormatter.ImageDetail(copy)!.StartsWith("area 640 × 360 · gives up after ", StringComparison.Ordinal), "the list shows the area and the time limit");
+
+        var screens = new ScreenArea(-1920, 0, 3840, 1080);
+        Check(area.Intersect(screens).Equals(area), "an area inside the screens is kept whole");
+        Check(new ScreenArea(1800, 1000, 400, 400).Intersect(screens).Equals(new ScreenArea(1800, 1000, 120, 80)), "an area past the edge is clipped");
+        Check(new ScreenArea(1920, 0, 100, 100).Intersect(screens).IsEmpty && default(ScreenArea).Intersect(screens).IsEmpty, "an area on an unplugged monitor is empty");
+
+        // Two copies of the picture: only the one inside the area counts, and one outside it is no match.
+        var screen = Scene(800, 500, 1);
+        var picture = Scene(300, 200, 12).Crop(120, 80, 40, 30)!;
+        Paste(screen, picture, 60, 50);
+        Paste(screen, picture, 600, 400);
+        var match = new ImageMatcher(picture).Find(screen.Crop(500, 300, 250, 180)!, 0.95);
+        Check(match.Found && match.X == 100 && match.Y == 100, "a search in an area finds the copy inside it (got " + match.X + "," + match.Y + ")");
+        Check(!new ImageMatcher(picture).Find(screen.Crop(200, 100, 250, 180)!, 0.95).Found, "a copy outside the area is ignored");
     }
 
     /// <summary>A screen-like picture: a soft background, many overlapping coloured panels and per-pixel noise.</summary>
