@@ -25,7 +25,7 @@ Clicket is C#/WPF on .NET Framework 4.8, with nothing beyond what Windows alread
 
 - `VERSION` is the single source, SemVer without `v`. Props, installer and `scripts/pack-module.ps1` read it; `src/Clicket.Module/module.json` must carry the same version and a `releaseNotes` entry for it (the script refuses otherwise).
 - Every delivered change bumps it and adds a `## [X.Y.Z]` section to `CHANGELOG.md` (Keep a Changelog), with short user-facing notes.
-- A push to `main` that changes `VERSION` or `CHANGELOG.md` publishes `vX.Y.Z` with the installer and `clicket-X.Y.Z.zip`; the SwissTechKnife catalog sync picks the module up. A published version is immutable. The workflow keeps the newest 3.
+- A push to `main` that changes `VERSION` or `CHANGELOG.md` publishes `vX.Y.Z` with the installer and `clicket-X.Y.Z.zip`; the SwissTechKnife catalog sync picks the module up. A published version is immutable. Only the 3 most recent releases stay on GitHub (`docs/MODULES.md`, *Releases kept*, in the SwissTechKnife repository); the workflow deletes older ones after publishing.
 
 ## Validation
 

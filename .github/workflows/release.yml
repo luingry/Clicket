@@ -79,8 +79,12 @@ jobs:
             --latest
           if ($LASTEXITCODE) { throw "Could not create release $tag." }
 
-      - name: Keep only the 3 latest releases
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./scripts/release-retention.ps1 -Keep 3 -Apply
+  # Only the 3 most recent releases stay on GitHub: rule and script in the SwissTechKnife repository
+  # (docs/MODULES.md, "Releases kept").
+  prune:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: luingry/SwissTechKnife/.github/actions/prune-releases@main
