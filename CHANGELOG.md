@@ -2,6 +2,24 @@
 
 All notable changes to Clicket are recorded here, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format, with [semantic versioning](https://semver.org/).
 
+## [1.2.1]
+
+### Changed
+
+- Imported macros arrive turned off, without a hotkey and off the pad; turn them on and pick a hotkey as with any other. A macro with Command, Script or Open steps first shows its name and the full text of what it would run, and you choose to import it or cancel.
+- Exporting a macro with recorded keys says that the file includes the keys typed while recording.
+- Script steps and PowerShell commands always use the PowerShell that comes with Windows.
+
+### Fixed
+
+- The stop hotkey works while a macro holds or taps Ctrl, Alt, Shift or Win: it follows the keys you hold, not those the macro sends, and while a macro runs extra modifiers do not get in its way. It also works while a hotkey or key field is waiting for keys, and an unusable saved value goes back to Ctrl + Alt + End.
+- Hotkeys come back after the PC is unlocked or wakes from sleep, if Windows had dropped them.
+- When the macro library exists but cannot be opened (in use by another program, or access denied), Clicket says so and saves nothing over it, tries again when you open the window or change something, and keeps the macros made meanwhile. A change that could not be saved is saved with the next one or on exit, and exiting without changes no longer rewrites the file.
+- Damaged, oversized or endlessly nested macro files and pictures are refused before they use much memory.
+- Script values with typographic quotes (‘ ’ ‚ ‛) reach the script as typed.
+- Temporary script files left by an interrupted run are removed at a later start.
+- An error while starting or watching Clicket's process no longer reaches SwissTechKnife.
+
 ## [1.2.0]
 
 ### Added

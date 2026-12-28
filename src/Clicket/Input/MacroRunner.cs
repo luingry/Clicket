@@ -446,12 +446,15 @@ internal sealed class MacroRunner
         _sender.Key(vk, 0, false, true);
     }
 
+    /// <summary>By full path, like cmd.exe, so it is always the one that comes with Windows.</summary>
+    private static string PowerShellPath => Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+
     private bool RunCommand(Step step)
     {
         var command = step.Command ?? "";
         if (command.Trim().Length == 0) return true;
         var info = step.Shell == ShellKind.PowerShell
-            ? new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command " + Quote(command))
+            ? new ProcessStartInfo(PowerShellPath, "-NoProfile -ExecutionPolicy Bypass -Command " + Quote(command))
             : new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/c " + command);
         info.UseShellExecute = false;
         info.CreateNoWindow = step.Hidden;
@@ -481,9 +484,8 @@ internal sealed class MacroRunner
         string path;
         try
         {
-            var folder = Path.Combine(Path.GetTempPath(), "Clicket");
-            Directory.CreateDirectory(folder);
-            path = Path.Combine(folder, "script-" + Guid.NewGuid().ToString("N") + ".ps1");
+            Directory.CreateDirectory(ScriptFiles.Folder);
+            path = ScriptFiles.NewPath();
             File.WriteAllText(path, source, new System.Text.UTF8Encoding(true));
         }
         catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
@@ -493,7 +495,7 @@ internal sealed class MacroRunner
         }
 
         var invocation = ScriptParams.BuildInvocation(path, ScriptParams.Parse(source), step.ScriptValues());
-        var info = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + invocation.Replace("\"", "\\\"") + "\"")
+        var info = new ProcessStartInfo(PowerShellPath, "-NoProfile -ExecutionPolicy Bypass -Command \"" + invocation.Replace("\"", "\\\"") + "\"")
         {
             UseShellExecute = false,
             CreateNoWindow = step.Hidden,

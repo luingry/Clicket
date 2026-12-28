@@ -73,49 +73,46 @@ public sealed class MacroProgram
         return new MacroProgram(steps, partner, depth);
     }
 
-    /// <summary>Approximate time of one pass in milliseconds, or null when a loop repeats forever.</summary>
+    /// <summary>
+    /// Approximate time of one pass in milliseconds, or null when a loop repeats forever. Open loops are kept in a list,
+    /// not on the call stack, so any nesting depth is fine.
+    /// </summary>
     public static long? EstimateMillis(IReadOnlyList<Step> steps)
     {
         var program = Build(steps, out var error);
         if (error >= 0) return null;
-        return Estimate(program, 0, steps.Count);
-    }
-
-    private static long? Estimate(MacroProgram program, int from, int to)
-    {
+        var before = new Stack<long>(); // the time before each open loop
         long total = 0;
-        for (var i = from; i < to; i++)
+        for (var i = 0; i < steps.Count; i++)
         {
-            var step = program.Steps[i];
+            var step = steps[i];
             switch (step.Kind)
             {
                 case StepKind.Delay:
-                    total += step.MsMax > step.Ms ? (step.Ms + step.MsMax) / 2 : step.Ms;
+                    total = Add(total, step.MsMax > step.Ms ? ((long)step.Ms + step.MsMax) / 2 : step.Ms);
                     break;
                 case StepKind.Path:
-                    total += PathCodec.Measure(step.PathData).Micros / 1000;
+                    total = Add(total, PathCodec.Measure(step.PathData).Micros / 1000);
                     break;
                 case StepKind.Text:
-                    total += (long)(step.Text?.Length ?? 0) * step.CharDelay;
+                    total = Add(total, (long)(step.Text?.Length ?? 0) * step.CharDelay);
                     break;
                 case StepKind.LoopStart:
-                    var end = program.Partner[i];
                     if (step.Count <= 0) return null;
-                    var inner = Estimate(program, i + 1, end);
-                    if (inner == null) return null;
-                    total += inner.Value * step.Count + (long)step.LoopPauseMs * (step.Count - 1);
-                    i = end;
+                    before.Push(total);
+                    total = 0;
                     break;
-                case StepKind.ImageStart:
-                    // The search lasts as long as the picture takes to appear; only the block's own steps count.
-                    var close = program.Partner[i];
-                    var body = Estimate(program, i + 1, close);
-                    if (body == null) return null;
-                    total += body.Value;
-                    i = close;
+                case StepKind.LoopEnd:
+                    var start = steps[program.Partner[i]];
+                    total = total > long.MaxValue / start.Count ? long.MaxValue : total * start.Count;
+                    total = Add(before.Pop(), Add(total, (long)start.LoopPauseMs * (start.Count - 1)));
                     break;
+                // An image block adds only its own steps: the search lasts as long as the picture takes to appear.
             }
         }
         return total;
     }
+
+    /// <summary>Nested loops multiply fast: the sum stops at the largest number instead of wrapping around.</summary>
+    private static long Add(long a, long b) => b > 0 && a > long.MaxValue - b ? long.MaxValue : a + b;
 }

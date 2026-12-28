@@ -41,6 +41,11 @@ internal static class Snapshot
             window.SelectForSnapshot(0, 2);
             window.OpenSettings(animate: false);
         }));
+        Capture(directory, "main-import" + suffix + ".png", MainOf(window =>
+        {
+            window.SelectForSnapshot(0, 2);
+            window.ShowImportReviewForSnapshot(SampleImport());
+        }));
         app.Library = new List<Macro>();
         Capture(directory, "main-empty" + suffix + ".png", MainOf(window => { }));
         app.Library = SampleLibrary();
@@ -84,6 +89,23 @@ internal static class Snapshot
         })));
         using var stream = File.Create(Path.Combine(directory, name));
         encoder.Save(stream);
+    }
+
+    private static Macro SampleImport()
+    {
+        var macro = new Macro { Name = "Weekly report" };
+        macro.Steps.Add(new Step { Kind = StepKind.Open, Target = @"C:\Reports\weekly.xlsx" });
+        macro.Steps.Add(new Step { Kind = StepKind.LoopStart, Count = 3 });
+        macro.Steps.Add(new Step { Kind = StepKind.Command, Command = "robocopy C:\\Reports \"D:\\Backup\\Reports\" *.xlsx /MIR /R:2 /W:5 /LOG:\"%TEMP%\\reports-backup.log\"" });
+        macro.Steps.Add(new Step { Kind = StepKind.LoopEnd });
+        var script = new Step
+        {
+            Kind = StepKind.Script,
+            Script = "# Zip last week's reports\nparam([int] $Days = 7)\n$since = (Get-Date).AddDays(-$Days)\nGet-ChildItem C:\\Reports -Filter *.xlsx |\n    Where-Object LastWriteTime -gt $since |\n    Compress-Archive -DestinationPath D:\\Backup\\weekly.zip -Force",
+        };
+        script.SetScriptValue("Days", "14");
+        macro.Steps.Add(script);
+        return macro;
     }
 
     private static List<Macro> SampleLibrary()

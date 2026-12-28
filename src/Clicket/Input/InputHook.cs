@@ -17,6 +17,8 @@ internal struct HookEvent
     public HookEventKind Kind;
     public RawEvent Raw;
     public Hotkey Hotkey;
+    /// <summary>What the user held at the press: the stop hotkey also matches with more modifiers than its own.</summary>
+    public Modifiers Held;
     public int TriggerKey;
 }
 
@@ -28,7 +30,7 @@ internal struct HookEvent
 /// </summary>
 internal sealed class InputHook : IDisposable
 {
-    private const int ApplyMessage = NativeMethods.WmApp + 1;
+    private const int ApplyMessage = NativeMethods.WmApp + 1, ReinstallMessage = NativeMethods.WmApp + 2;
     private static readonly int KeyExtraOffset = (int)Marshal.OffsetOf<NativeMethods.KbdLlHookStruct>(nameof(NativeMethods.KbdLlHookStruct.ExtraInfo));
     private static readonly int MouseExtraOffset = (int)Marshal.OffsetOf<NativeMethods.MsLlHookStruct>(nameof(NativeMethods.MsLlHookStruct.ExtraInfo));
 
@@ -39,14 +41,13 @@ internal sealed class InputHook : IDisposable
     private readonly Thread _thread;
     private readonly ManualResetEventSlim _ready = new ManualResetEventSlim(false);
     private readonly bool[] _suppressed = new bool[256];
-    private readonly bool[] _modifierDown = new bool[256];
+    private readonly HotkeyMatcher _matcher = new HotkeyMatcher();
+    private static readonly Func<int, bool> IsDown = vk => (NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0;
     private readonly long[] _lastDown = new long[256];
     private static readonly long LostReleaseTicks = Stopwatch.Frequency * 3 / 2;
     private uint _threadId;
     private IntPtr _keyboardHook, _mouseHook;
-    private volatile HashSet<Hotkey> _triggers = new HashSet<Hotkey>();
     private volatile bool _wantKeyboard, _wantMouse, _forwardKeys, _forwardMouse;
-    private Modifiers _modifiers;
 
     public InputHook(ConcurrentQueue<HookEvent> queue, AutoResetEvent signal)
     {
@@ -62,13 +63,16 @@ internal sealed class InputHook : IDisposable
     }
 
     /// <summary>Hotkeys to swallow and report. The set is replaced, never mutated, so the callback reads it without a lock.</summary>
-    public void SetTriggers(HashSet<Hotkey> triggers)
+    public void SetTriggers(HashSet<Hotkey> triggers, Hotkey stop)
     {
         var mouse = false;
         foreach (var hotkey in triggers) mouse |= hotkey.IsMouse;
         _triggersHaveMouse = mouse;
-        _triggers = triggers;
+        _matcher.SetTriggers(triggers, stop);
     }
+
+    /// <summary>Whether a macro runs, which is when the stop hotkey matches with extra modifiers held.</summary>
+    public void SetMacroRunning(bool running) => _matcher.MacroRunning = running;
 
     private volatile bool _triggersHaveMouse;
 
@@ -81,6 +85,12 @@ internal sealed class InputHook : IDisposable
         _forwardMouse = forwardMouse;
         NativeMethods.PostThreadMessage(_threadId, ApplyMessage, IntPtr.Zero, IntPtr.Zero);
     }
+
+    /// <summary>
+    /// Windows drops a hook that answered too late without telling anyone. After a session unlock or a resume, when that is
+    /// most likely, the hooks are set again.
+    /// </summary>
+    public void Reinstall() => NativeMethods.PostThreadMessage(_threadId, ReinstallMessage, IntPtr.Zero, IntPtr.Zero);
 
     public void Dispose()
     {
@@ -99,6 +109,7 @@ internal sealed class InputHook : IDisposable
             while (NativeMethods.GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
                 if (msg.Message == ApplyMessage) Apply();
+                else if (msg.Message == ReinstallMessage) Renew();
             }
         }
         catch (Exception e)
@@ -118,7 +129,7 @@ internal sealed class InputHook : IDisposable
         var module = NativeMethods.GetModuleHandle(null);
         if (_wantKeyboard && _keyboardHook == IntPtr.Zero)
         {
-            SeedModifiers();
+            _matcher.Restart(IsDown);
             _keyboardHook = NativeMethods.SetWindowsHookEx(NativeMethods.WhKeyboardLl, _keyboardProc, module, 0);
             if (_keyboardHook == IntPtr.Zero) Log.Error("Keyboard hook failed (error " + Marshal.GetLastWin32Error() + ").");
             else Log.Info("Keyboard hook installed.");
@@ -142,6 +153,33 @@ internal sealed class InputHook : IDisposable
         }
     }
 
+    /// <summary>
+    /// Replaces the installed hooks. Callbacks run only while this thread waits for messages, so none is lost or seen twice
+    /// between the new hook and the removal of the old one. Swallowed keys stay known, so their releases are still swallowed.
+    /// </summary>
+    private void Renew()
+    {
+        var module = NativeMethods.GetModuleHandle(null);
+        Replace(ref _keyboardHook, NativeMethods.WhKeyboardLl, _keyboardProc, module);
+        Replace(ref _mouseHook, NativeMethods.WhMouseLl, _mouseProc, module);
+        _matcher.Restart(IsDown);
+        Apply(); // one that is wanted but could not be installed before
+        Log.Info("Hooks renewed.");
+    }
+
+    private static void Replace(ref IntPtr hook, int kind, NativeMethods.HookProc proc, IntPtr module)
+    {
+        if (hook == IntPtr.Zero) return;
+        var renewed = NativeMethods.SetWindowsHookEx(kind, proc, module, 0);
+        if (renewed == IntPtr.Zero)
+        {
+            Log.Error("Hook could not be renewed (error " + Marshal.GetLastWin32Error() + "); the current one stays.");
+            return;
+        }
+        NativeMethods.UnhookWindowsHookEx(hook);
+        hook = renewed;
+    }
+
     private static void Unhook(ref IntPtr hook)
     {
         if (hook == IntPtr.Zero) return;
@@ -149,48 +187,30 @@ internal sealed class InputHook : IDisposable
         hook = IntPtr.Zero;
     }
 
-    /// <summary>Modifiers already held when the hook starts would otherwise read as released.</summary>
-    private void SeedModifiers()
-    {
-        foreach (var vk in new[] { Vk.LShift, Vk.RShift, Vk.LControl, Vk.RControl, Vk.LMenu, Vk.RMenu, Vk.LWin, Vk.RWin })
-            _modifierDown[vk] = (NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0;
-        RecomputeModifiers();
-    }
-
-    private void RecomputeModifiers()
-    {
-        var m = Modifiers.None;
-        if (_modifierDown[Vk.LControl] || _modifierDown[Vk.RControl] || _modifierDown[Vk.Control]) m |= Modifiers.Ctrl;
-        if (_modifierDown[Vk.LMenu] || _modifierDown[Vk.RMenu] || _modifierDown[Vk.Menu]) m |= Modifiers.Alt;
-        if (_modifierDown[Vk.LShift] || _modifierDown[Vk.RShift] || _modifierDown[Vk.Shift]) m |= Modifiers.Shift;
-        if (_modifierDown[Vk.LWin] || _modifierDown[Vk.RWin]) m |= Modifiers.Win;
-        _modifiers = m;
-    }
-
     private IntPtr KeyboardProc(int code, IntPtr wParam, IntPtr lParam)
     {
-        if (code != NativeMethods.HcAction || Marshal.ReadIntPtr(lParam, KeyExtraOffset) == (IntPtr)(long)InputSender.Signature.ToUInt64())
-            return NativeMethods.CallNextHookEx(_keyboardHook, code, wParam, lParam);
+        if (code != NativeMethods.HcAction) return NativeMethods.CallNextHookEx(_keyboardHook, code, wParam, lParam);
 
-        var now = Stopwatch.GetTimestamp();
         var vk = Marshal.ReadInt32(lParam, 0) & 0xFF;
-        var scan = Marshal.ReadInt32(lParam, 4);
-        var flags = (uint)Marshal.ReadInt32(lParam, 8);
         var message = wParam.ToInt32();
         var down = message == NativeMethods.WmKeyDown || message == NativeMethods.WmSysKeyDown;
-
-        if (Vk.IsModifier(vk))
+        if (Marshal.ReadIntPtr(lParam, KeyExtraOffset) == (IntPtr)(long)InputSender.Signature.ToUInt64())
         {
-            _modifierDown[vk] = down;
-            RecomputeModifiers();
+            _matcher.OnOwnKey(vk, down);
+            return NativeMethods.CallNextHookEx(_keyboardHook, code, wParam, lParam);
         }
+
+        var now = Stopwatch.GetTimestamp();
+        var scan = Marshal.ReadInt32(lParam, 4);
+        var flags = (uint)Marshal.ReadInt32(lParam, 8);
+        _matcher.OnUserKey(vk, down);
 
         var suppress = false;
         if (down && !Vk.IsModifier(vk))
         {
-            // The secure desktop (Ctrl+Alt+Del, Win+L, UAC) hides key-ups from every hook: re-read the modifiers before matching,
+            // The secure desktop (Ctrl+Alt+Del, Win+L, UAC) hides key-ups from every hook: catch up on the modifiers before matching,
             // and a "repeat" of a swallowed key that Windows says is up is really a new press after a lost release.
-            SeedModifiers();
+            _matcher.Reconcile(IsDown);
             // A swallowed key never reaches Windows' key state, so the release can't be asked of GetAsyncKeyState
             // (that made every auto-repeat of a held hotkey look like a new press). Auto-repeat arrives every ~33 ms
             // after at most a 1 s delay, so a "repeat" after a longer silence is a new press whose release was lost.
@@ -207,15 +227,11 @@ internal sealed class InputHook : IDisposable
             {
                 suppress = true; // auto-repeat of a swallowed hotkey
             }
-            else if (!Vk.IsModifier(vk))
+            else if (!Vk.IsModifier(vk) && _matcher.TryMatch(vk, out var hotkey))
             {
-                var hotkey = new Hotkey(vk, _modifiers);
-                if (_triggers.Contains(hotkey))
-                {
-                    _suppressed[vk] = true;
-                    suppress = true;
-                    Push(new HookEvent { Kind = HookEventKind.TriggerDown, Hotkey = hotkey, TriggerKey = vk });
-                }
+                _suppressed[vk] = true;
+                suppress = true;
+                Push(new HookEvent { Kind = HookEventKind.TriggerDown, Hotkey = hotkey, Held = _matcher.Held, TriggerKey = vk });
             }
         }
         else if (_suppressed[vk])
@@ -277,19 +293,18 @@ internal sealed class InputHook : IDisposable
         {
             if (kind == RawKind.ButtonDown)
             {
-                if (_triggersHaveMouse) SeedModifiers();
+                if (_triggersHaveMouse) _matcher.Reconcile(IsDown);
                 if (_suppressed[triggerVk])
                 {
                     // A new press of a swallowed button: its release was lost (secure desktop), so close the old one first.
                     _suppressed[triggerVk] = false;
                     Push(new HookEvent { Kind = HookEventKind.TriggerUp, TriggerKey = triggerVk });
                 }
-                var hotkey = new Hotkey(triggerVk, _modifiers);
-                if (_triggers.Contains(hotkey))
+                if (_matcher.TryMatch(triggerVk, out var hotkey))
                 {
                     _suppressed[triggerVk] = true;
                     suppress = true;
-                    Push(new HookEvent { Kind = HookEventKind.TriggerDown, Hotkey = hotkey, TriggerKey = triggerVk });
+                    Push(new HookEvent { Kind = HookEventKind.TriggerDown, Hotkey = hotkey, Held = _matcher.Held, TriggerKey = triggerVk });
                 }
             }
             else if (kind == RawKind.ButtonUp && _suppressed[triggerVk])

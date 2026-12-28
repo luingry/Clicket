@@ -87,8 +87,17 @@ public static class ScriptParams
     public static bool IsTrue(string? value) =>
         string.Equals(value, "true", StringComparison.OrdinalIgnoreCase) || string.Equals(value, "$true", StringComparison.OrdinalIgnoreCase) || value == "1";
 
-    /// <summary>A PowerShell single-quoted literal.</summary>
-    public static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
+    /// <summary>A PowerShell single-quoted literal. PowerShell reads the typographic single quotes as quotes too, so each is doubled.</summary>
+    public static string Quote(string value)
+    {
+        var quoted = new StringBuilder(value.Length + 2).Append('\'');
+        foreach (var c in value)
+        {
+            quoted.Append(c);
+            if (c == '\'' || c >= '\u2018' && c <= '\u201B') quoted.Append(c);
+        }
+        return quoted.Append('\'').ToString();
+    }
 
     private static ScriptParam? ParseOne(string piece)
     {

@@ -1,6 +1,6 @@
 {
   "id": "clicket",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "entryAssembly": "Clicket.Module.dll",
   "entryType": "Clicket.Module.ClicketModule",
   "sdkVersion": 1,
@@ -8,6 +8,16 @@
   "loadMode": "memory",
   "window": true,
   "releaseNotes": [
+    {
+      "version": "1.2.1",
+      "notes": [
+        "Imported macros arrive turned off, without a hotkey and off the pad. One that runs commands, scripts or files shows everything it would run before you import it.",
+        "The stop hotkey works even while a macro holds or taps Ctrl, Alt, Shift or Win, and while a hotkey field is waiting for keys.",
+        "Hotkeys come back after unlocking the PC or waking it from sleep.",
+        "If the macro library is in use by another program, Clicket says so and leaves the file untouched.",
+        "Exporting a recorded macro reminds you that the file includes the keys typed while recording."
+      ]
+    },
     {
       "version": "1.2.0",
       "notes": [

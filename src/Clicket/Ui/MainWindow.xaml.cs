@@ -77,6 +77,11 @@ public partial class MainWindow : Window
             foreach (var log in _logWindows.Values.ToList()) log.Close();
         };
         PreviewKeyDown += OnWindowKeyDown;
+        PreviewGotKeyboardFocus += (s, e) =>
+        {
+            // Rows and fields behind the import question ask for focus late, when a list refreshes: it stays in the question.
+            if (ImportReview.IsAsking && !(e.NewFocus is System.Windows.Media.Visual target && ImportReview.IsAncestorOf(target))) e.Handled = true;
+        };
 
         UpdateLibraryEmpty();
         SyncPadToggle();
@@ -234,8 +239,8 @@ public partial class MainWindow : Window
         LibraryEmpty.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
         if (_items.Count == 0)
         {
-            LibraryEmptyTitle.Text = Strings.Get("EmptyLibraryTitle");
-            LibraryEmptyBody.Text = Strings.Get("EmptyLibraryBody");
+            LibraryEmptyTitle.Text = Strings.Get(Host.LibraryUnread ? "LibraryUnreadTitle" : "EmptyLibraryTitle");
+            LibraryEmptyBody.Text = Strings.Get(Host.LibraryUnread ? "LibraryUnreadBody" : "EmptyLibraryBody");
             LibraryEmptyBody.Visibility = Visibility.Visible;
         }
         else
@@ -243,6 +248,21 @@ public partial class MainWindow : Window
             LibraryEmptyTitle.Text = Strings.Format("NoMatches", filter);
             LibraryEmptyBody.Visibility = Visibility.Collapsed;
         }
+    }
+
+    internal void NotifyLibraryUnread() => ShowToast(Strings.Get("LibraryUnread"));
+
+    /// <summary>The library was read after all: shows it, keeping the macro being edited selected.</summary>
+    internal void ReloadLibrary()
+    {
+        var current = _current?.Macro;
+        _items.Clear();
+        foreach (var macro in Host.Library) _items.Add(new MacroItem(macro) { IsRunning = Host.Engine?.IsRunning(macro.Id) == true });
+        var filter = SearchBox.Text.Trim();
+        foreach (var item in _items) item.IsVisible = item.Matches(filter);
+        UpdateLibraryEmpty();
+        LibraryList.SelectedItem = _items.FirstOrDefault(i => i.Macro == current) ?? _items.FirstOrDefault();
+        if (_items.Count == 0) ShowMacro(null);
     }
 
     private void OnLibrarySelection(object sender, SelectionChangedEventArgs e)
@@ -283,19 +303,19 @@ public partial class MainWindow : Window
         Host.BeginRecording(new RecordTarget(_current.Macro, InsertionIndex()));
     }
 
-    private void OnImport(object sender, RoutedEventArgs e)
+    /// <summary>Every import arrives turned off (see <see cref="MacroStore.ImportMacro"/>); one that runs programs is shown first.</summary>
+    private async void OnImport(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Clicket (*.clicket)|*.clicket|JSON (*.json)|*.json", Multiselect = true };
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Clicket (*.clicket)|*.clicket|JSON (*.json)|*.json", Multiselect = true, RestoreDirectory = true };
         if (dialog.ShowDialog(this) != true) return;
-        MacroItem? last = null;
         foreach (var file in dialog.FileNames)
         {
             Macro? macro = null;
             try
             {
-                macro = MacroStore.ImportMacro(File.ReadAllText(file, Encoding.UTF8));
+                macro = MacroStore.ImportFile(file);
             }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is OutOfMemoryException)
             {
                 Log.Warn("Import failed: " + ex.GetType().Name);
             }
@@ -304,11 +324,13 @@ public partial class MainWindow : Window
                 ShowToast(Strings.Get("ImportFailed"));
                 continue;
             }
-            macro.Hotkey = ResolveConflict(macro.Hotkey, macro.Id);
-            last = AddMacro(macro);
-            ShowToast(Strings.Format("Imported", last.Name));
+            var programs = ProgramSteps.Of(macro);
+            if (programs.Count > 0 && !await ImportReview.AskAsync(macro.Name, programs)) continue;
+            ShowToast(Strings.Format("Imported", AddMacro(macro).Name));
         }
     }
+
+    internal void ShowImportReviewForSnapshot(Macro macro) => ImportReview.AskAsync(macro.Name, ProgramSteps.Of(macro), animate: false);
 
     private void OnMore(object sender, RoutedEventArgs e)
     {
@@ -332,11 +354,12 @@ public partial class MainWindow : Window
     {
         if (_current == null) return;
         var name = string.Concat(_current.Name.Split(Path.GetInvalidFileNameChars())).Trim();
-        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "Clicket (*.clicket)|*.clicket", FileName = (name.Length == 0 ? "macro" : name) + ".clicket" };
+        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "Clicket (*.clicket)|*.clicket", FileName = (name.Length == 0 ? "macro" : name) + ".clicket", RestoreDirectory = true };
         if (dialog.ShowDialog(this) != true) return;
         try
         {
             AtomicFile.WriteAllText(dialog.FileName, MacroStore.ExportMacro(_current.Macro));
+            if (MacroStore.HasRecordedKeys(_current.Macro)) ShowToast(Strings.Format("ExportedKeys", _current.Name));
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
         {
@@ -491,13 +514,6 @@ public partial class MainWindow : Window
         }
         HotkeyMessage.Text = message ?? "";
         HotkeyMessage.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private Hotkey ResolveConflict(Hotkey hotkey, string id)
-    {
-        if (hotkey.IsEmpty) return hotkey;
-        if (hotkey == Host.Settings.StopHotkey || hotkey == Host.Settings.RecordHotkey) return default;
-        return Host.Library.Any(m => m.Id != id && m.Hotkey == hotkey) ? default : hotkey;
     }
 
     private void OnModeChanged(int index)
@@ -931,6 +947,14 @@ public partial class MainWindow : Window
 
     private void OnWindowKeyDown(object sender, KeyEventArgs e)
     {
+        if (ImportReview.IsAsking)
+        {
+            // The question is modal: Esc is the safe answer, and the window's shortcuts wait.
+            if (e.Key != Key.Escape) return;
+            ImportReview.Cancel();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && Settings.Visibility == Visibility.Visible && !(Keyboard.FocusedElement is KeyCaptureBox))
         {
             Settings.Hide();

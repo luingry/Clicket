@@ -70,7 +70,7 @@ internal sealed class HostedAppSupervisor : IDisposable
             if (_disposed) return;
             _stopping = false;
         }
-        ThreadPool.QueueUserWorkItem(_ => Launch(show: false));
+        ThreadPool.QueueUserWorkItem(_ => LaunchGuarded(show: false));
     }
 
     /// <summary>Shows the app's window, starting the app first when it is not running.</summary>
@@ -92,7 +92,7 @@ internal sealed class HostedAppSupervisor : IDisposable
         }
 
         lock (_gate) _crashes.Clear();
-        ThreadPool.QueueUserWorkItem(_ => Launch(show: true));
+        ThreadPool.QueueUserWorkItem(_ => LaunchGuarded(show: true));
     }
 
     /// <summary>Asks the app to save and exit; kills it after a short timeout. Blocks at most about 4 s.</summary>
@@ -134,6 +134,12 @@ internal sealed class HostedAppSupervisor : IDisposable
         Stop();
         lock (_gate) _disposed = true;
     }
+
+    private void LaunchGuarded(bool show) => CallbackGuard.Run(() => Launch(show), error =>
+    {
+        _log.Error("Could not start Clicket.", error);
+        SetState(HostedAppState.Failed);
+    });
 
     private void Launch(bool show)
     {
@@ -181,7 +187,11 @@ internal sealed class HostedAppSupervisor : IDisposable
                 },
                 EnableRaisingEvents = true,
             };
-            process.Exited += OnExited;
+            process.Exited += (sender, e) => CallbackGuard.Run(() => OnExited(process), error =>
+            {
+                _log.Error("Could not handle Clicket's exit.", error);
+                SetState(HostedAppState.Failed);
+            });
             lock (_gate)
             {
                 if (_stopping || _disposed)
@@ -203,12 +213,11 @@ internal sealed class HostedAppSupervisor : IDisposable
         }
     }
 
-    private void OnExited(object? sender, EventArgs e)
+    private void OnExited(Process process)
     {
-        var process = (Process)sender!;
         int code;
         try { code = process.ExitCode; }
-        catch (InvalidOperationException) { code = -1; }
+        catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception || error is NotSupportedException) { code = -1; }
         process.Dispose();
 
         bool stopping;
@@ -261,10 +270,11 @@ internal sealed class HostedAppSupervisor : IDisposable
         {
             if (_stopping || _disposed) return;
             _retry?.Dispose();
-            _retry = new Timer(_ =>
+            // A failed look at the process list keeps the state: the next tick looks again.
+            _retry = new Timer(_ => CallbackGuard.Run(() =>
             {
                 if (!IsStandaloneRunning()) Launch(show: false);
-            }, null, OutsidePollInterval, OutsidePollInterval);
+            }, error => _log.Warn("Could not check for a running Clicket: " + error.GetType().Name)), null, OutsidePollInterval, OutsidePollInterval);
         }
     }
 
@@ -274,7 +284,7 @@ internal sealed class HostedAppSupervisor : IDisposable
         {
             if (_stopping || _disposed) return;
             _retry?.Dispose();
-            _retry = new Timer(_ => Launch(show: false), null, delay, Timeout.InfiniteTimeSpan);
+            _retry = new Timer(_ => LaunchGuarded(show: false), null, delay, Timeout.InfiniteTimeSpan);
         }
     }
 

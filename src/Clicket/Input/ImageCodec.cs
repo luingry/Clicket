@@ -12,6 +12,12 @@ internal static class ImageCodec
     /// <summary>Largest picture accepted from a file, in pixels; bigger ones are almost surely a mistake and search slowly.</summary>
     public const int MaxPixels = 1_000_000;
 
+    /// <summary>
+    /// Largest picture read from a macro. A screen capture is saved at any size, up to the whole desktop, so this is above
+    /// three 8K monitors side by side.
+    /// </summary>
+    public const int MaxStoredPixels = 1 << 27;
+
     /// <summary>Null when there is no picture or it cannot be read.</summary>
     public static PixelImage? Decode(string? base64)
     {
@@ -19,6 +25,11 @@ internal static class ImageCodec
         try
         {
             using var stream = new MemoryStream(Convert.FromBase64String(base64));
+            if (PixelCount(stream) > MaxStoredPixels)
+            {
+                Log.Warn("Image step picture is too large.");
+                return null;
+            }
             return FromSource(BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad));
         }
         catch (Exception e) when (e is FormatException || e is NotSupportedException || e is IOException || e is ArgumentException || e is InvalidOperationException)
@@ -35,13 +46,7 @@ internal static class ImageCodec
         try
         {
             using var stream = File.OpenRead(path);
-            var frame = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-            if ((long)frame.PixelWidth * frame.PixelHeight > MaxPixels)
-            {
-                problem = "TooLarge";
-                return null;
-            }
-            return FromSource(frame);
+            return FromStream(stream, out problem);
         }
         catch (Exception e) when (e is FileFormatException || e is NotSupportedException || e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is InvalidOperationException)
         {
@@ -61,7 +66,7 @@ internal static class ImageCodec
         try
         {
             if (System.Windows.Clipboard.ContainsData("PNG") && System.Windows.Clipboard.GetData("PNG") is Stream png)
-                return Checked(BitmapFrame.Create(png, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad), out problem);
+                return FromStream(png, out problem);
             if (System.Windows.Clipboard.ContainsFileDropList())
             {
                 var files = System.Windows.Clipboard.GetFileDropList();
@@ -81,6 +86,26 @@ internal static class ImageCodec
         }
         problem = "NoClipboard";
         return null;
+    }
+
+    private static PixelImage? FromStream(Stream stream, out string? problem)
+    {
+        if (stream.CanSeek && PixelCount(stream) > MaxPixels)
+        {
+            problem = "TooLarge";
+            return null;
+        }
+        return Checked(BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad), out problem);
+    }
+
+    /// <summary>The size a picture declares, read from its header without decoding any pixel. The stream goes back to where it was.</summary>
+    private static long PixelCount(Stream stream)
+    {
+        var start = stream.Position;
+        var header = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+        var pixels = (long)header.PixelWidth * header.PixelHeight;
+        stream.Position = start;
+        return pixels;
     }
 
     private static PixelImage? Checked(BitmapSource source, out string? problem)
