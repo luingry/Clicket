@@ -77,7 +77,10 @@ internal sealed class Engine : IDisposable
         }
     }
 
-    /// <summary>While a hotkey or key field is listening, no hotkey is swallowed, so the field can capture any combination.</summary>
+    /// <summary>
+    /// While a hotkey or key field is listening, no hotkey is swallowed, so the field can capture any combination. The one
+    /// exception is the stop hotkey while a macro runs: a running macro can always be stopped.
+    /// </summary>
     public void SuspendTriggers(bool suspend)
     {
         lock (_gate)
@@ -87,6 +90,9 @@ internal sealed class Engine : IDisposable
             ApplyHooks();
         }
     }
+
+    /// <summary>Sets the hooks again after a session unlock or a resume, when Windows may have dropped them.</summary>
+    public void RenewHooks() => _hook.Reinstall();
 
     /// <summary>Plays a macro now (or after a countdown), unless it is already running.</summary>
     public void Play(Macro macro, int startDelayMs, int passes)
@@ -168,16 +174,23 @@ internal sealed class Engine : IDisposable
     {
         var recording = _recorder != null;
         var triggers = new HashSet<Hotkey>();
+        if ((!_suspended || _runners.Count > 0) && !_stopHotkey.IsEmpty) triggers.Add(_stopHotkey);
         if (!_suspended)
         {
-            if (!_stopHotkey.IsEmpty) triggers.Add(_stopHotkey);
             if (!_recordHotkey.IsEmpty) triggers.Add(_recordHotkey);
             if (!recording) foreach (var hotkey in _byHotkey.Keys) triggers.Add(hotkey);
         }
         var mouseTriggers = false;
         foreach (var hotkey in triggers) mouseTriggers |= hotkey.IsMouse;
-        _hook.SetTriggers(triggers);
+        _hook.SetTriggers(triggers, _stopHotkey);
         _hook.Configure(keyboard: true, mouse: recording || mouseTriggers, forwardKeys: recording, forwardMouse: recording);
+    }
+
+    /// <summary>Called under _gate after a runner was added or removed.</summary>
+    private void OnRunnersChanged()
+    {
+        _hook.SetMacroRunning(_runners.Count > 0);
+        if (_suspended) ApplyHooks(); // the stop hotkey is live only while something runs
     }
 
     private void Dispatch()
@@ -203,16 +216,16 @@ internal sealed class Engine : IDisposable
         {
             switch (e.Kind)
             {
-                case HookEventKind.TriggerDown: OnTriggerDown(e.Hotkey, e.TriggerKey); break;
+                case HookEventKind.TriggerDown: OnTriggerDown(e.Hotkey, e.Held, e.TriggerKey); break;
                 case HookEventKind.TriggerUp: OnTriggerUp(e.TriggerKey); break;
                 default: Record(e.Raw); break;
             }
         }
     }
 
-    private void OnTriggerDown(Hotkey hotkey, int key)
+    private void OnTriggerDown(Hotkey hotkey, Modifiers held, int key)
     {
-        if ((hotkey.Modifiers & (Modifiers.Alt | Modifiers.Win)) != 0) InputSender.MaskModifierRelease();
+        if ((held & (Modifiers.Alt | Modifiers.Win)) != 0) InputSender.MaskModifierRelease();
         Macro? macro;
         lock (_gate)
         {
@@ -275,6 +288,7 @@ internal sealed class Engine : IDisposable
             runner = new MacroRunner(macro, passes, startDelayMs, releaseFirst);
             runner.Finished += OnRunnerFinished;
             _runners[macro.Id] = runner;
+            OnRunnersChanged();
         }
         RunStateChanged?.Invoke(macro.Id, true);
         runner.Start();
@@ -285,6 +299,7 @@ internal sealed class Engine : IDisposable
         lock (_gate)
         {
             if (_runners.TryGetValue(runner.MacroId, out var current) && ReferenceEquals(current, runner)) _runners.Remove(runner.MacroId);
+            OnRunnersChanged();
         }
         RunStateChanged?.Invoke(runner.MacroId, false);
     }

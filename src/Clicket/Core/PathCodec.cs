@@ -57,7 +57,8 @@ public static class PathCodec
             var index = 0;
             if (bytes.Length == 0 || bytes[index++] != Version) return points;
             var count = (long)ReadVarint(bytes, ref index);
-            if (count < 0 || count > 50_000_000) return new List<PathPoint>();
+            // A sample takes at least three bytes, so a larger count is damage; checked before anything is reserved for it.
+            if (count < 0 || count > 50_000_000 || count > bytes.Length / 3) return new List<PathPoint>();
             points.Capacity = (int)Math.Min(count, 1_000_000);
             int x = 0, y = 0;
             long t = 0;

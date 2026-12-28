@@ -68,7 +68,11 @@ public sealed class AppSettings
             {
                 case "language": s.Language = NormalizeLanguageSetting(value); break;
                 case "hideOnClose": if (TryBool(value, out var hide)) s.HideOnClose = hide; break;
-                case "stopHotkey": s.StopHotkey = value.Length == 0 ? default : Hotkey.Parse(value); break;
+                case "stopHotkey":
+                    // A macro must always be stoppable: a value that is not a working hotkey keeps the default.
+                    var stop = Hotkey.Parse(value);
+                    if (!stop.IsEmpty && !Vk.IsModifier(stop.Key) && stop.Key != Vk.LButton && stop.Key != Vk.RButton) s.StopHotkey = stop;
+                    break;
                 case "recordHotkey": s.RecordHotkey = value.Length == 0 ? default : Hotkey.Parse(value); break;
                 case "format": if (TryInt(value, out var format)) fileFormat = format; break;
                 case "recordButtons": if (TryBool(value, out var buttons)) s.RecordButtons = buttons; break;

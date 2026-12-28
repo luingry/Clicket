@@ -78,7 +78,7 @@ The installer has no digital signature yet, so Windows may show a SmartScreen wa
 | See what a macro did | Press the clock button next to **Play**: a small window shows the last 60 seconds of its execution, step by step, live |
 | Stop everything | **Ctrl + Alt + End**, from anywhere |
 | Move or edit steps | **Alt + ↑ / ↓** moves, **Ctrl + D** duplicates, **Del** deletes, **Ctrl + Z** undoes, **Ctrl + C / V** copies steps between macros |
-| Share a macro | **⋯ → Export** saves a `.clicket` file; **Import** on the left reads one |
+| Share a macro | **⋯ → Export** saves a `.clicket` file; **Import** on the left reads one, turned off and without a hotkey; if it runs programs, you see what it runs first |
 
 ### Step types
 

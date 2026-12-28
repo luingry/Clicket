@@ -30,7 +30,7 @@
 ## Hotkeys misfire after Win+L, Ctrl+Alt+Del or a UAC prompt (found in review, before release)
 
 - **Cause:** the secure desktop hides key-ups from low-level hooks; tracked modifier state stayed "held", and a swallowed trigger key stayed marked as suppressed.
-- **Fix:** `InputHook` re-reads the modifiers with `GetAsyncKeyState` on every non-modifier key-down (and mouse-trigger down), and treats a "repeat" of a swallowed key that Windows reports as up as a new press after a lost release.
+- **Fix:** `InputHook` re-reads the modifiers with `GetAsyncKeyState` on every non-modifier key-down (and mouse-trigger down), and treats a "repeat" of a swallowed key that Windows reports as up as a new press after a lost release. Since 1.2.1 `HotkeyMatcher.Reconcile` does this, only for keys Clicket itself has not touched (see the 1.2.1 entry on the stop hotkey).
 
 ## Endless macro of instant steps pegged a core (found in review)
 
@@ -88,3 +88,21 @@
 - **Cause:** motion is held as a pending path until the next click or key, and `Finish(dropPendingPath: fromUi)` threw all of it away as "the trip to the stop button". A movement-only recording, or motion after the last click, never survived a stop from the bar; the bar's counter also excluded the pending path, so it stayed at 0 while the mouse moved. The 1.1.3 fix (minimizing the editor) addressed a real but different filter and did not touch this.
 - **Fix (1.1.4):** `RecordingBuilder.Finish(trimTrailing)` keeps the pending motion and drops only the trailing samples the predicate accepts; `Engine.StopRecording(fromUi)` passes `IsOwnWindowAt`, evaluated while the bar is still open. `Count` includes the motion in progress. Tests: `RecorderKeepsMotionAlone`, `RecorderKeepsMotionAsOnePath`.
 - **Avoid:** read the user's log and settings before shipping a theory; the stop path (bar vs hotkey) changes what a recording keeps.
+
+## The stop hotkey sometimes did nothing while a macro held or tapped modifiers (found in review, fixed in 1.2.1)
+
+- **Cause:** the modifiers were re-read from `GetAsyncKeyState` before every match (the secure-desktop fix above). That state includes the keys Clicket sends, so a macro holding Shift made the stop hotkey look like Shift + it, and one tapping Ctrl made a held Ctrl look released.
+- **Fix:** `Core/HotkeyMatcher` tracks what the user holds from events without Clicket's signature. Windows' state still fills in presses and releases no hook saw, but only for keys Clicket has not sent since the user last touched them. While a macro runs, the stop hotkey needs only its own modifiers among those held; it also stays live while a capture field listens. Tests: `StopHotkeyWorksWhateverAMacroSends`, `HotkeysCatchUpWithUnseenKeys`.
+- **Avoid:** never read "what the user holds" from Windows' key state while Clicket may be injecting. A modifier a macro released may or may not still be held; both readings are tried, the user's events first.
+
+## A library that could not be opened was treated as empty and saved over (found in review, fixed in 1.2.1)
+
+- **Cause:** `MacroStore.Load` logged a sharing violation or denied access and returned an empty list, and the exit always saved, changed or not. `File.Exists` also answers no when access is denied. A failed save counted as done, so it was never retried.
+- **Fix:** `MacroStore.TryLoad` opens the file and returns false when it is there but unreadable. `App.LibraryUnread` then blocks saving; showing the window, a due save and the exit read it again, merge the macros made meanwhile and resume. `_savedSequence` moves only after a successful write, and the exit saves only when a change is not on disk.
+- **Avoid:** "could not read" and "nothing there" are different results; never return the same value for both.
+
+## Focus left a dialog shown over the editor (found with a probe, before release of 1.2.1)
+
+- **Cause:** `RebuildSteps` focuses the selected row in a deferred dispatcher callback, which ran after the overlay had focused its Cancel button.
+- **Fix:** `MainWindow` refuses keyboard focus outside `ImportReview` while it is asking.
+- **Avoid:** an overlay inside the window is not modal by itself: block both the window's shortcuts and focus changes behind it.

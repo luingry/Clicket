@@ -312,7 +312,7 @@ public partial class StepEditor : UserControl
 
     private void OnBrowse(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { CheckFileExists = true };
+        var dialog = new Microsoft.Win32.OpenFileDialog { CheckFileExists = true, RestoreDirectory = true };
         if (dialog.ShowDialog(Window.GetWindow(this)) == true) TargetBox.Text = dialog.FileName;
     }
 
@@ -482,7 +482,7 @@ public partial class StepEditor : UserControl
 
     private void OnImageOpen(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { CheckFileExists = true, Filter = "PNG, JPEG, BMP, GIF, TIFF|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff" };
+        var dialog = new Microsoft.Win32.OpenFileDialog { CheckFileExists = true, RestoreDirectory = true, Filter = "PNG, JPEG, BMP, GIF, TIFF|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff" };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         UsePicture(ImageCodec.Load(dialog.FileName, out var problem), problem);
     }

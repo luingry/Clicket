@@ -52,10 +52,17 @@ public partial class App : Application
     private bool _persist;
     private bool _exiting;
     private readonly object _saveGate = new object();
-    private long _saveSequence, _savedSequence;
+    private long _changeSequence, _savedSequence;
+    private bool _reloading;
 
     internal AppSettings Settings { get; private set; } = new AppSettings();
     internal List<Macro> Library { get; set; } = new List<Macro>();
+
+    /// <summary>
+    /// The library file exists but could not be opened. Nothing is saved until it can be read, so its macros are never
+    /// replaced by what this session happens to hold.
+    /// </summary>
+    internal bool LibraryUnread { get; private set; }
     internal Engine? Engine { get; private set; }
     internal HostedOptions? Hosted { get; private set; }
     internal bool IsHosted => Hosted != null;
@@ -115,7 +122,8 @@ public partial class App : Application
         Log.Info("Clicket " + Version + (IsHosted ? " (hosted)" : "") + " starting.");
         StartProfile();
         Settings = AppSettings.Load(SettingsPath);
-        Library = MacroStore.Load(LibraryPath, Log.Warn);
+        LibraryUnread = !MacroStore.TryLoad(LibraryPath, out var library, Log.Warn, attempts: 6);
+        Library = library;
         ApplyLanguage();
 
         Engine = new Engine();
@@ -127,6 +135,7 @@ public partial class App : Application
         _taskbarCreated = NativeMethods.RegisterWindowMessage("TaskbarCreated");
         _host = new HwndSource(new HwndSourceParameters(HostTitle) { WindowStyle = NativeMethods.WsPopup, ExtendedWindowStyle = NativeMethods.WsExToolWindow, Width = 0, Height = 0 });
         _host.AddHook(HostProc);
+        if (!NativeMethods.WTSRegisterSessionNotification(_host.Handle, NativeMethods.NotifyForThisSession)) Log.Warn("Session notifications are not available.");
 
         // Both shapes answer the module's "open" request: a standalone copy started first (Run key) is the one the user sees.
         _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, HostedOptions.ActivateEventName);
@@ -145,6 +154,11 @@ public partial class App : Application
             else ReleaseMemory();
         }
         if (Settings.PadVisible) Dispatcher.BeginInvoke(new Action(() => SetPadVisible(true)), DispatcherPriority.ApplicationIdle);
+        Task.Run(() =>
+        {
+            var deleted = ScriptFiles.DeleteStale(ScriptFiles.Folder, DateTime.UtcNow);
+            if (deleted > 0) Log.Info("Removed " + deleted + " old script files.");
+        });
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -160,6 +174,7 @@ public partial class App : Application
             WriteCrashLog(ex);
         }
         _tray?.Dispose();
+        if (_host != null) NativeMethods.WTSUnRegisterSessionNotification(_host.Handle);
         _host?.Dispose();
         _activateWait?.Unregister(null);
         _exitWait?.Unregister(null);
@@ -188,6 +203,7 @@ public partial class App : Application
             _window.RestorePlacement(Settings);
             _window.Show();
         }
+        if (LibraryUnread) ReloadLibraryAsync();
         if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
         if (!_window.IsVisible) _window.Show();
         _window.Activate();
@@ -245,6 +261,7 @@ public partial class App : Application
     {
         ApplyEngineConfiguration();
         _pad?.Refresh();
+        _changeSequence++;
         if (_saveTimer == null)
         {
             _saveTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(400) };
@@ -263,27 +280,82 @@ public partial class App : Application
     private void SaveLibraryAsync()
     {
         if (!_persist) return;
+        if (LibraryUnread)
+        {
+            ReloadLibraryAsync();
+            return;
+        }
         var snapshot = Library.Select(m => m.Clone()).ToList();
-        var sequence = ++_saveSequence;
+        var sequence = _changeSequence;
         Task.Run(() => SaveLibrary(snapshot, sequence));
     }
 
+    /// <summary>The last save, on exit: only when a change is not on disk yet.</summary>
     private void FlushSave()
     {
         if (_saveTimer?.IsEnabled == true) _saveTimer.Stop();
-        if (_persist) SaveLibrary(Library.Select(m => m.Clone()).ToList(), ++_saveSequence);
+        if (!_persist || _changeSequence == 0) return;
+        if (LibraryUnread)
+        {
+            if (!MacroStore.TryLoad(LibraryPath, out var stored, Log.Warn, attempts: 6))
+            {
+                Log.Error("The library could not be read, so this session's changes were not saved.");
+                return;
+            }
+            Library = MacroStore.Merge(stored, Library);
+        }
+        SaveLibrary(Library.Select(m => m.Clone()).ToList(), _changeSequence);
     }
 
-    /// <summary>Snapshots are numbered on the UI thread; a write older than the last one written is skipped, so the newest always wins.</summary>
+    /// <summary>
+    /// Tries again to read a library that could not be opened: when the window is shown and whenever a save is due. Once it
+    /// is read, macros made meanwhile are added to it and saving resumes.
+    /// </summary>
+    private void ReloadLibraryAsync()
+    {
+        if (!_persist || _reloading) return;
+        _reloading = true;
+        Task.Run(() =>
+        {
+            var read = MacroStore.TryLoad(LibraryPath, out var stored, Log.Warn, attempts: 6);
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                _reloading = false;
+                if (_exiting) return;
+                if (!read)
+                {
+                    _window?.NotifyLibraryUnread();
+                    return;
+                }
+                LibraryUnread = false;
+                Log.Info("Library read.");
+                var made = Library.Count > 0;
+                Library = MacroStore.Merge(stored, Library);
+                _window?.ReloadLibrary();
+                if (made)
+                {
+                    LibraryChanged();
+                    return;
+                }
+                ApplyEngineConfiguration();
+                _pad?.Refresh();
+            }));
+        });
+    }
+
+    /// <summary>
+    /// Snapshots carry the number of the last change they hold; one that is already on disk, or older, is skipped, so the
+    /// newest always wins. A failed write counts as not saved: the next change or the exit tries again.
+    /// </summary>
     private void SaveLibrary(List<Macro> snapshot, long sequence)
     {
         lock (_saveGate)
         {
             if (sequence <= _savedSequence) return;
-            _savedSequence = sequence;
             try
             {
                 MacroStore.Save(LibraryPath, snapshot);
+                _savedSequence = sequence;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
@@ -356,6 +428,13 @@ public partial class App : Application
 
     private IntPtr HostProc(IntPtr window, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        // Both only observed: other windows and WPF get them too.
+        if (message == NativeMethods.WmPowerBroadcast && wParam.ToInt64() == NativeMethods.PbtApmResumeAutomatic ||
+            message == NativeMethods.WmWtsSessionChange && wParam.ToInt64() == NativeMethods.WtsSessionUnlock)
+        {
+            Engine?.RenewHooks();
+            return IntPtr.Zero;
+        }
         if (message == _taskbarCreated) _tray?.Restore();
         else if (message == NativeMethods.WmClose) Quit(); // the installer asks the running app to leave before replacing it
         else if (message == ShowWindowMessage) ShowMainWindow();

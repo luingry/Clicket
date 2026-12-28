@@ -31,8 +31,25 @@ internal static class Program
             RecorderStopHotkeyAfterMotion();
             ProgramPairsLoops();
             EstimateCountsLoopsAndPaths();
+            EstimateHandlesAnyDepth();
             LibraryRoundTripAndQuarantine(folder);
+            LibraryInUseIsNotAnEmptyLibrary(Path.Combine(folder, "in-use"));
+            LibraryHoldingNullIsCorrupt(Path.Combine(folder, "null"));
+            LibraryMergesAfterALateRead();
             ImportGetsAFreshId();
+            ImportArrivesTurnedOff();
+            ImportLimits(folder);
+            ProgramStepsAreFoundAtAnyDepth();
+            ProgramTextIsComplete();
+            RecordedKeysAreRecognized();
+            StopHotkeyIsNeverLost();
+            HotkeysMatchWhatTheUserHolds();
+            StopHotkeyWorksWhateverAMacroSends();
+            HotkeysCatchUpWithUnseenKeys();
+            QuotesStayInsideTheLiteral();
+            StaleScriptFilesAreRemoved(Path.Combine(folder, "scripts"));
+            PicturesAreMeasuredBeforeDecoding(folder);
+            CallbacksNeverThrow();
             HotkeySerialization();
             StringsHaveBothLanguages();
             HostedArguments();
@@ -312,7 +329,7 @@ internal static class Program
         macro.Steps.Add(new Step { Kind = StepKind.Mouse, MouseAction = MouseAction.Scroll, Amount = -240, Horizontal = true });
         macro.Steps.Add(new Step { Kind = StepKind.Command, Command = "echo 1", Shell = ShellKind.PowerShell, Wait = true });
         MacroStore.Save(path, new[] { macro });
-        var loaded = MacroStore.Load(path).Single();
+        var loaded = LoadLibrary(path).Single();
         Check(loaded.Id == macro.Id && loaded.Name == "Teste ção", "macro identity and unicode name round-trip");
         Check(loaded.Hotkey == macro.Hotkey && loaded.Mode == PlayMode.Repeat && loaded.RepeatCount == 5 && loaded.OnPad, "trigger settings round-trip");
         Check(loaded.Steps[0].Modifiers == Modifiers.Shift && loaded.Steps[0].Scan == 30 && loaded.Steps[0].HoldMs == 25, "key step round-trips, hold time included");
@@ -323,9 +340,335 @@ internal static class Program
 
         MacroStore.Save(path, new[] { macro, new Macro { Name = "second" } });
         File.WriteAllText(path, "{ broken");
-        var recovered = MacroStore.Load(path);
+        var recovered = LoadLibrary(path);
         Check(recovered.Count == 1 && recovered[0].Name == "Teste ção", "a corrupt file falls back to the backup");
         Check(Directory.GetFiles(folder, "macros.json.corrupt-*").Length == 1, "the corrupt file is quarantined, not deleted");
+    }
+
+    private static List<Macro> LoadLibrary(string path)
+    {
+        Check(MacroStore.TryLoad(path, out var macros), "the library is readable");
+        return macros;
+    }
+
+    private static void EstimateHandlesAnyDepth()
+    {
+        var steps = new List<Step>();
+        for (var i = 0; i < 100_000; i++) steps.Add(new Step { Kind = StepKind.LoopStart, Count = 2 });
+        steps.Add(Step.DelayStep(10));
+        for (var i = 0; i < 100_000; i++) steps.Add(new Step { Kind = StepKind.LoopEnd });
+        Check(MacroProgram.EstimateMillis(steps) == long.MaxValue, "deep nesting neither overflows the stack nor wraps the total");
+        var nested = new List<Step>
+        {
+            Step.DelayStep(5),
+            new Step { Kind = StepKind.LoopStart, Count = 3, LoopPauseMs = 10 },
+            Step.DelayStep(100),
+            new Step { Kind = StepKind.LoopStart, Count = 2, LoopPauseMs = 1 },
+            Step.DelayStep(20),
+            new Step { Kind = StepKind.LoopEnd },
+            new Step { Kind = StepKind.LoopEnd },
+            Step.DelayStep(7),
+        };
+        Check(MacroProgram.EstimateMillis(nested) == 5 + 3 * (100 + 41) + 20 + 7, "nested loops multiply their own time only");
+    }
+
+    private static void LibraryInUseIsNotAnEmptyLibrary(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "macros.json");
+        Check(MacroStore.TryLoad(path, out var none) && none.Count == 0, "no library file is an empty library");
+        MacroStore.Save(path, new[] { new Macro { Name = "old" } });
+        MacroStore.Save(path, new[] { new Macro { Name = "kept" } });
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Check(!MacroStore.TryLoad(path, out var macros, attempts: 2) && macros.Count == 0, "a locked library is reported, not replaced by its backup or an empty one");
+        Check(LoadLibrary(path).Single().Name == "kept" && Directory.GetFiles(folder, "*.corrupt-*").Length == 0, "it is intact once the lock is gone");
+        Check(!MacroStore.TryLoad(path, out _, maxBytes: 10) && File.Exists(path), "a library over the size limit is reported too");
+        // A folder in the file's place answers "access denied".
+        Directory.CreateDirectory(Path.Combine(folder, "denied.json"));
+        Check(!MacroStore.TryLoad(Path.Combine(folder, "denied.json"), out _), "denied access is not an empty library");
+    }
+
+    private static void LibraryHoldingNullIsCorrupt(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "macros.json");
+        File.WriteAllText(path, "null");
+        Check(LoadLibrary(path).Count == 0 && Directory.GetFiles(folder, "*.corrupt-*").Length == 1, "a library holding null is quarantined");
+        path = Path.Combine(folder, "nested.json");
+        File.WriteAllText(path, new string('[', 200_000));
+        Check(LoadLibrary(path).Count == 0 && !File.Exists(path), "a library nested without end is quarantined");
+        File.WriteAllText(path, "{\"macros\":[null]}");
+        Check(LoadLibrary(path).Count == 0, "null macros are skipped");
+    }
+
+    private static void LibraryMergesAfterALateRead()
+    {
+        var merged = MacroStore.Merge(new[] { new Macro { Name = "a" }, new Macro { Name = "b" } }, new[] { new Macro { Name = "new" } });
+        Check(string.Join(",", merged.Select(m => m.Name)) == "a,b,new", "macros made meanwhile follow the stored ones");
+        var twin = new Macro { Name = "twin" };
+        merged = MacroStore.Merge(new[] { twin }, new[] { twin.Clone() });
+        Check(merged.Count == 2 && merged[0].Id != merged[1].Id, "merged macros keep distinct ids");
+    }
+
+    private static void ImportArrivesTurnedOff()
+    {
+        var macro = new Macro { Name = "live", Hotkey = new Hotkey(Vk.Return, Modifiers.None), Mode = PlayMode.Repeat, RepeatCount = 7, OnPad = true, Enabled = true };
+        macro.Steps.Add(Step.DelayStep(5));
+        var imported = MacroStore.ImportMacro(MacroStore.ExportMacro(macro))!;
+        Check(!imported.Enabled && imported.Hotkey.IsEmpty && !imported.OnPad, "an import arrives off, without a hotkey and off the pad");
+        Check(imported.Mode == PlayMode.Repeat && imported.RepeatCount == 7 && imported.Steps.Count == 1, "the rest of the macro is kept");
+        Check(!MacroStore.ImportMacro("{\"name\":\"x\"}")!.Enabled, "a file that does not say so arrives off too");
+        imported.Enabled = true;
+        imported.Hotkey = new Hotkey(Vk.F1, Modifiers.Ctrl);
+        Check(imported.Enabled && imported.Hotkey.Key == Vk.F1, "it can be turned on and given a hotkey as usual");
+    }
+
+    private static void ImportLimits(string folder)
+    {
+        var path = Path.Combine(folder, "big.clicket");
+        File.WriteAllText(path, MacroStore.ExportMacro(new Macro { Name = "big", Steps = { Step.DelayStep(1) } }));
+        Check(MacroStore.ImportFile(path)?.Name == "big", "a file within the limit is read");
+        Check(MacroStore.ImportFile(path, maxBytes: 20) == null, "a file over the limit is refused");
+        Check(MacroStore.ImportMacro("{\"name\":\"x\",\"extra\":" + new string('[', 100_000) + new string(']', 100_000) + "}") == null, "a file nested without end is refused");
+        Check(MacroStore.ImportMacro("null") == null, "a file holding null is refused");
+
+        var loops = new Macro { Name = "loops [[[ {{{ \\\" " + new string('[', 100) };
+        for (var i = 0; i < 500; i++) loops.Steps.Add(new Step { Kind = StepKind.LoopStart, Count = 2 });
+        for (var i = 0; i < 500; i++) loops.Steps.Add(new Step { Kind = StepKind.LoopEnd });
+        Check(MacroStore.ImportMacro(MacroStore.ExportMacro(loops))?.Steps.Count == 1000, "deep loops and brackets in text are not nesting");
+    }
+
+    private static void ProgramStepsAreFoundAtAnyDepth()
+    {
+        var macro = new Macro { Name = "deep" };
+        macro.Steps.Add(Step.KeyStep('A', 0, false, KeyAction.Press));
+        Check(ProgramSteps.Of(macro).Count == 0, "keys alone run no program");
+        macro.Steps.Add(new Step { Kind = StepKind.LoopStart, Count = 2 });
+        macro.Steps.Add(new Step { Kind = StepKind.ImageStart });
+        macro.Steps.Add(new Step { Kind = StepKind.LoopStart, Count = 2 });
+        macro.Steps.Add(new Step { Kind = StepKind.Command, Command = "echo 1", Shell = ShellKind.PowerShell });
+        macro.Steps.Add(new Step { Kind = StepKind.LoopEnd });
+        macro.Steps.Add(new Step { Kind = StepKind.Script, Script = "Get-Date" });
+        macro.Steps.Add(new Step { Kind = StepKind.ImageEnd });
+        macro.Steps.Add(new Step { Kind = StepKind.LoopEnd });
+        macro.Steps.Add(new Step { Kind = StepKind.Open, Target = "notepad.exe", Arguments = "a.txt" });
+        var found = ProgramSteps.Of(MacroStore.ImportMacro(MacroStore.ExportMacro(macro))!);
+        Check(string.Join(",", found.Select(s => s.Index)) == "4,6,9", "command, script and open steps are found inside blocks");
+        Check(found[0].Title == "PowerShell" && found[0].Text == "echo 1" && found[1].Text == "Get-Date", "each says what it runs");
+        Check(found[2].Text == "notepad.exe\nArguments: a.txt", "an open step shows its arguments");
+        Check(ProgramSteps.Of(new Macro { Steps = { new Step { Kind = StepKind.Command } } }).Count == 1, "an empty command is listed too");
+    }
+
+    private static void ProgramTextIsComplete()
+    {
+        var source = "param([string] $Name = 'a')\r\n" + string.Join("\r\n", Enumerable.Range(0, 5000).Select(i => "Write-Output 'line " + i + "'"));
+        var step = new Step { Kind = StepKind.Script, Script = source };
+        step.SetScriptValue("Name", "b");
+        var text = ProgramSteps.Of(new Macro { Steps = { step } })[0].Text;
+        Check(text == "Name = b\n" + source.Replace("\r\n", "\n"), "a script is shown whole, with the values set for it");
+        var command = new Step { Kind = StepKind.Command, Command = "a\u202Eb\rc\0" };
+        Check(ProgramSteps.Of(new Macro { Steps = { command } })[0].Text == "a[U+202E]b\nc[U+0000]", "characters that would change how the text reads are written out");
+    }
+
+    private static void RecordedKeysAreRecognized()
+    {
+        var macro = new Macro { Steps = { Step.KeyStep('A', 0, false, KeyAction.Press), new Step { Kind = StepKind.Text, Text = "abc" } } };
+        Check(!MacroStore.HasRecordedKeys(macro), "keys added in the editor are not recorded ones");
+        var recorder = new RecordingBuilder(new RecordingOptions());
+        recorder.Add(new RawEvent { Kind = RawKind.KeyDown, Vk = 'A', Scan = 30, Micros = 1000 });
+        recorder.Add(new RawEvent { Kind = RawKind.KeyUp, Vk = 'A', Scan = 30, Micros = 2000 });
+        Check(MacroStore.HasRecordedKeys(new Macro { Steps = recorder.Finish(null) }), "keys from a recording are");
+    }
+
+    private static void StopHotkeyIsNeverLost()
+    {
+        var usual = new AppSettings().StopHotkey;
+        Check(!usual.IsEmpty, "there is a default stop hotkey");
+        foreach (var bad in new[] { "", "junk", "0:999", "2:0", "0:" + Vk.LControl, "0:" + Vk.LButton })
+            Check(AppSettings.Parse("stopHotkey=" + bad).StopHotkey == usual, "an unusable stop hotkey (" + bad + ") keeps the default");
+        Check(AppSettings.Parse("stopHotkey=3:120").StopHotkey == new Hotkey(120, Modifiers.Ctrl | Modifiers.Alt), "a chosen stop hotkey is kept");
+        Check(AppSettings.Parse("stopHotkey=0:" + Vk.XButton1).StopHotkey.Key == Vk.XButton1, "so is a mouse button");
+    }
+
+    /// <summary>A keyboard without hooks: what the user and Clicket press, and the mixed state Windows would report.</summary>
+    private sealed class Keyboard
+    {
+        private readonly bool[] _windows = new bool[256];
+        public readonly HotkeyMatcher Matcher = new HotkeyMatcher();
+
+        public Keyboard(Hotkey stop, params Hotkey[] others) => Matcher.SetTriggers(new HashSet<Hotkey>(others) { stop }, stop);
+
+        public void User(int vk, bool down)
+        {
+            Matcher.OnUserKey(vk, down);
+            _windows[vk] = down;
+        }
+
+        public void Macro(int vk, bool down)
+        {
+            Matcher.OnOwnKey(vk, down);
+            _windows[vk] = down;
+        }
+
+        /// <summary>A change no hook saw.</summary>
+        public void Unseen(int vk, bool down) => _windows[vk] = down;
+
+        public void Renewed() => Matcher.Restart(vk => _windows[vk]);
+
+        public Hotkey? Press(int vk)
+        {
+            Matcher.OnUserKey(vk, true);
+            Matcher.Reconcile(key => _windows[key]);
+            return Matcher.TryMatch(vk, out var hotkey) ? hotkey : (Hotkey?)null;
+        }
+    }
+
+    private static void HotkeysMatchWhatTheUserHolds()
+    {
+        var stop = new Hotkey(Vk.Pause, Modifiers.None);
+        var play = new Hotkey(Vk.F1, Modifiers.Ctrl);
+        var keys = new Keyboard(stop, play);
+        Check(keys.Press(Vk.F1) == null, "a hotkey needs its modifiers");
+        keys.User(Vk.LControl, true);
+        Check(keys.Press(Vk.F1) == play, "and matches with them");
+        keys.User(Vk.LShift, true);
+        Check(keys.Press(Vk.F1) == null, "but not with more");
+        Check(keys.Press(Vk.Pause) == null, "nor does the stop hotkey while nothing runs");
+        keys.Matcher.MacroRunning = true;
+        Check(keys.Press(Vk.F1) == null, "a running macro does not loosen other hotkeys");
+        keys.User(Vk.LShift, false);
+        keys.Macro(Vk.LControl, false); // a run releases its hotkey's modifiers before the first key
+        Check(keys.Press(Vk.F1) == play, "a hotkey still matches after a macro released the modifier the user holds");
+        keys.User(Vk.LControl, false);
+        Check(keys.Press(Vk.F1) == null, "until the user lets go");
+    }
+
+    private static void StopHotkeyWorksWhateverAMacroSends()
+    {
+        var plain = new Hotkey(Vk.Pause, Modifiers.None);
+        var keys = new Keyboard(plain);
+        keys.Matcher.MacroRunning = true;
+        keys.Macro(Vk.LShift, true);
+        Check(keys.Press(Vk.Pause) == plain, "stop matches while a macro holds Shift");
+        Check(keys.Matcher.Held == Modifiers.None, "what a macro holds is not what the user holds");
+        keys.User(Vk.LControl, true);
+        Check(keys.Press(Vk.Pause) == plain && keys.Matcher.Held == Modifiers.Ctrl, "stop matches with an extra modifier held by the user");
+
+        var combo = new Hotkey(Vk.F1 + 11, Modifiers.Ctrl | Modifiers.Alt);
+        var other = new Hotkey(Vk.F1 + 11, Modifiers.Ctrl | Modifiers.Alt | Modifiers.Shift);
+        keys = new Keyboard(combo, other);
+        keys.Matcher.MacroRunning = true;
+        keys.User(Vk.LControl, true);
+        keys.User(Vk.LMenu, true);
+        for (var i = 0; i < 3; i++)
+        {
+            keys.Macro(Vk.LControl, true);
+            keys.Macro(Vk.LControl, false);
+            Check(keys.Press(Vk.F1 + 11) == combo, "stop matches while a macro taps one of its modifiers (" + i + ")");
+        }
+        keys.Macro(Vk.LMenu, false);
+        keys.Macro(Vk.RShift, true);
+        Check(keys.Press(Vk.F1 + 11) == combo, "and after it released one and pressed another");
+        keys.User(Vk.LShift, true);
+        Check(keys.Press(Vk.F1 + 11) == other, "a macro on the longer combination keeps its own hotkey");
+        keys.User(Vk.LShift, false);
+        keys.User(Vk.LMenu, false);
+        keys.Macro(Vk.LMenu, true);
+        Check(keys.Press(Vk.F1 + 11) == null, "a modifier only the macro holds does not count for stop");
+    }
+
+    private static void HotkeysCatchUpWithUnseenKeys()
+    {
+        var stop = new Hotkey(Vk.Pause, Modifiers.None);
+        var play = new Hotkey(Vk.F1, Modifiers.Ctrl);
+        var keys = new Keyboard(stop, play);
+        keys.Unseen(Vk.RControl, true);
+        keys.Renewed();
+        Check(keys.Press(Vk.F1) == play, "a modifier held since before the hook started counts");
+        keys.Unseen(Vk.RControl, false);
+        Check(keys.Press(Vk.F1) == null && keys.Press(Vk.Pause) == stop, "one released on the secure desktop does not");
+        keys.Unseen(Vk.LControl, true);
+        Check(keys.Press(Vk.F1) == play, "one pressed there does");
+        keys.Unseen(Vk.LControl, false);
+        keys.Press(Vk.F1);
+
+        // After a macro sent a modifier, Windows' state is the user's again as soon as both agree.
+        keys.Macro(Vk.LControl, true);
+        keys.Macro(Vk.LControl, false);
+        Check(keys.Press(Vk.F1) == null, "nothing is held after the macro let go");
+        keys.Unseen(Vk.LControl, true);
+        Check(keys.Press(Vk.F1) == play, "and unseen presses are noticed again");
+
+        keys.Macro(Vk.LControl, false);
+        keys.Unseen(Vk.LControl, false);
+        Check(keys.Press(Vk.Pause) == stop && keys.Press(Vk.F1) == play, "a modifier a macro released may be held or not: both hotkeys match");
+        keys.Macro(Vk.LShift, true);
+        keys.Renewed();
+        Check(keys.Matcher.Held == Modifiers.None, "a renewed hook starts from Windows' state, minus what a macro holds");
+    }
+
+    private static void QuotesStayInsideTheLiteral()
+    {
+        Check(ScriptParams.Quote("it's") == "'it''s'", "a quote is doubled");
+        Check(ScriptParams.Quote("a\u2018b\u2019c\u201Ad\u201Be") == "'a\u2018\u2018b\u2019\u2019c\u201A\u201Ad\u201B\u201Be'", "typographic single quotes are doubled too");
+        Check(ScriptParams.Quote("“x” ´y`") == "'“x” ´y`'", "other marks stay as they are");
+    }
+
+    private static void StaleScriptFilesAreRemoved(string folder)
+    {
+        Check(ScriptFiles.DeleteStale(folder, DateTime.UtcNow) == 0, "no folder, nothing to do");
+        Directory.CreateDirectory(folder);
+        string Make(string name, int ageHours)
+        {
+            var path = Path.Combine(folder, name);
+            File.WriteAllText(path, "x");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(-ageHours));
+            return path;
+        }
+        var id = Guid.NewGuid().ToString("N");
+        var stale = Make(Path.GetFileName(ScriptFiles.NewPath()), 48);
+        var busy = Make(Path.GetFileName(ScriptFiles.NewPath()), 48);
+        var recent = Make(Path.GetFileName(ScriptFiles.NewPath()), 2);
+        var others = new[] { Make("script-mine.ps1", 48), Make("script-" + id + ".ps1.bak", 48), Make("my-script-" + id + ".ps1", 48), Make("notes.txt", 48) };
+        using (File.OpenRead(busy)) Check(ScriptFiles.DeleteStale(folder, DateTime.UtcNow) == 1, "one stale file is removed");
+        Check(!File.Exists(stale) && File.Exists(busy) && File.Exists(recent), "files in use and recent ones stay");
+        Check(others.All(File.Exists), "files with other names are never touched");
+    }
+
+    private static void PicturesAreMeasuredBeforeDecoding(string folder)
+    {
+        PixelImage Blank(int width, int height) => new PixelImage(width, height, new byte[width * height * 4], width * 4);
+        var capture = Clicket.Input.ImageCodec.Decode(Clicket.Input.ImageCodec.Encode(Blank(1600, 900)));
+        Check(capture != null && capture.Width == 1600 && capture.Height == 900, "a large screen capture still reads back");
+
+        // A small file whose header declares 60000 x 60000 pixels.
+        var png = Convert.FromBase64String(Clicket.Input.ImageCodec.Encode(Blank(4, 4)));
+        foreach (var at in new[] { 16, 20 }) new byte[] { 0, 0, 0xEA, 0x60 }.CopyTo(png, at);
+        var crc = 0xFFFFFFFFu;
+        for (var i = 12; i < 29; i++)
+        {
+            crc ^= png[i];
+            for (var bit = 0; bit < 8; bit++) crc = (crc & 1) != 0 ? crc >> 1 ^ 0xEDB88320u : crc >> 1;
+        }
+        crc = ~crc;
+        for (var i = 0; i < 4; i++) png[29 + i] = (byte)(crc >> (24 - 8 * i));
+        Check(Clicket.Input.ImageCodec.Decode(Convert.ToBase64String(png)) == null, "a picture declaring too many pixels is not decoded");
+        var path = Path.Combine(folder, "huge.png");
+        File.WriteAllBytes(path, png);
+        Check(Clicket.Input.ImageCodec.Load(path, out var problem) == null && problem == "TooLarge", "a file declaring too many pixels is refused as too large");
+        File.WriteAllBytes(path, Convert.FromBase64String(Clicket.Input.ImageCodec.Encode(Blank(200, 100))));
+        Check(Clicket.Input.ImageCodec.Load(path, out problem)?.Width == 200 && problem == null, "an ordinary picture file still loads");
+    }
+
+    private static void CallbacksNeverThrow()
+    {
+        Exception? seen = null;
+        Clicket.Module.CallbackGuard.Run(() => throw new InvalidOperationException("x"), e => seen = e);
+        Check(seen is InvalidOperationException, "a failing callback is reported");
+        Clicket.Module.CallbackGuard.Run(() => throw new InvalidOperationException("x"), e => throw e);
+        var ran = false;
+        Clicket.Module.CallbackGuard.Run(() => ran = true, e => seen = null);
+        Check(ran && seen != null, "a failing report is dropped, and a working callback just runs");
     }
 
     private static void ImportGetsAFreshId()

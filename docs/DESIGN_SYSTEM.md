@@ -50,6 +50,7 @@ The look follows SwissTechKnife (warm, tonal dark surfaces, no strokes) so Click
 | Switch | `ui:Switch` + `Switch` style | Settings that apply at once; the knob slides |
 | Capture field | `ui:KeyCaptureBox` | Hotkeys and key steps; pauses global hotkeys while focused |
 | Rows | `ListItem.Row` | Library and timeline; tonal selection with a growing accent bar |
+| Question dialog | `ui:ImportReview` | Asks before importing a macro that runs programs: scrim and card like Settings, Cancel focused and default, Esc cancels, focus stays inside |
 | Floating layer | `ui:FloatingWindow` | Recording bar and pad: no activation, manual drag, clamped to the monitor |
 
 ## Icon

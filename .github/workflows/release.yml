@@ -10,19 +10,23 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Read version and matching changelog section
         id: metadata
@@ -42,12 +46,11 @@ jobs:
           for ($i = $start + 1; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -match '^## ') { $end = $i; break }
           }
-          $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          $notes = 'artifacts/release-notes.md'
           $lines[($start + 1)..($end - 1)] | Set-Content -LiteralPath $notes -Encoding utf8
 
           "version=$version" >> $env:GITHUB_OUTPUT
-          "tag=v$version" >> $env:GITHUB_OUTPUT
-          "notes=$notes" >> $env:GITHUB_OUTPUT
 
       - name: Build and test installer
         shell: pwsh
@@ -58,13 +61,36 @@ jobs:
         shell: pwsh
         run: ./scripts/pack-module.ps1 -SkipAppBuild
 
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packages
+          path: |
+            artifacts/Clicket-Setup-*.exe
+            artifacts/module/clicket-*.zip
+            artifacts/release-notes.md
+          if-no-files-found: error
+
+  # The only job that may write to the repository: it runs no build and no third-party tool.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: packages
+          path: artifacts
       - name: Publish release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = '${{ steps.metadata.outputs.tag }}'
+          $tag = 'v${{ needs.build.outputs.version }}'
           # A published version is immutable: fixes ship as a new version.
           gh release view $tag --json tagName 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
@@ -73,9 +99,9 @@ jobs:
             return
           }
           $global:LASTEXITCODE = 0
-          gh release create $tag "artifacts/Clicket-Setup-${{ steps.metadata.outputs.version }}.exe" "artifacts/module/clicket-${{ steps.metadata.outputs.version }}.zip" `
-            --title "Clicket ${{ steps.metadata.outputs.version }}" `
-            --notes-file '${{ steps.metadata.outputs.notes }}' `
+          gh release create $tag --target $env:GITHUB_SHA "artifacts/Clicket-Setup-${{ needs.build.outputs.version }}.exe" "artifacts/module/clicket-${{ needs.build.outputs.version }}.zip" `
+            --title "Clicket ${{ needs.build.outputs.version }}" `
+            --notes-file artifacts/release-notes.md `
             --latest
           if ($LASTEXITCODE) { throw "Could not create release $tag." }
 

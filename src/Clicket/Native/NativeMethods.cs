@@ -7,6 +7,7 @@ internal static class NativeMethods
 {
     public const int WmClose = 0x0010, WmContextMenu = 0x007B, WmApp = 0x8000, NinSelect = 0x0400, NinKeySelect = 0x0401;
     public const int WmLButtonDblClk = 0x0203, WmQuit = 0x0012, WmNcHitTest = 0x0084;
+    public const int WmPowerBroadcast = 0x0218, PbtApmResumeAutomatic = 0x0012, WmWtsSessionChange = 0x02B1, WtsSessionUnlock = 0x8, NotifyForThisSession = 0;
     public const int WsExToolWindow = 0x00000080, WsExNoActivate = 0x08000000, WsExTopmost = 0x00000008, WsPopup = unchecked((int)0x80000000);
     public const int GwlExStyle = -20;
     public const int SmCxSmIcon = 49, AsfwAny = -1, MdtEffectiveDpi = 0;
@@ -191,6 +192,8 @@ internal static class NativeMethods
     [DllImport("gdi32.dll", SetLastError = true)]
     public static extern IntPtr CreateDIBSection(IntPtr dc, ref BitmapInfoHeader info, uint usage, out IntPtr bits, IntPtr section, uint offset);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "Shell_NotifyIconW")] public static extern bool ShellNotifyIcon(uint message, ref NotifyIconData data);
+    [DllImport("wtsapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool WTSRegisterSessionNotification(IntPtr window, int flags);
+    [DllImport("wtsapi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool WTSUnRegisterSessionNotification(IntPtr window);
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     /// <summary>The work area of the monitor nearest the point, in physical pixels, and that monitor's scale.</summary>

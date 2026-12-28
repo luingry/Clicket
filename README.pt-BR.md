@@ -75,7 +75,7 @@ O instalador ainda não tem assinatura digital, então o Windows pode mostrar um
 | Esperar uma imagem | Insira **Imagem**, capture com **Capturar da tela** ou **Colar** (o que estiver no Ctrl + C), limite a busca a uma parte da tela com **Selecionar área** se quiser, ajuste o threshold com **Testar agora** e coloque dentro do bloco o que deve rodar quando ela aparecer |
 | Parar tudo | **Ctrl + Alt + End**, de qualquer lugar |
 | Mover ou editar passos | **Alt + ↑ / ↓** move, **Ctrl + D** duplica, **Del** exclui, **Ctrl + Z** desfaz, **Ctrl + C / V** copia passos entre macros |
-| Compartilhar uma macro | **⋯ → Exportar** salva um arquivo `.clicket`; **Importar**, à esquerda, lê um |
+| Compartilhar uma macro | **⋯ → Exportar** salva um arquivo `.clicket`; **Importar**, à esquerda, lê um, desativado e sem atalho; se ele executa programas, você vê antes o que será executado |
 
 ## Módulo do SwissTechKnife
 
